@@ -1,0 +1,45 @@
+name: Slack notify
+description: >-
+  Posts a scan's result to a Slack incoming webhook: passed, or failed with what failed, naming the
+  repository, branch and a link to the run. Fails when the webhook is empty, so a secret that is
+  not shared with the repository shows up as a failed step rather than a silent skip.
+inputs:
+  webhook:
+    description: Slack incoming webhook URL, usually secrets.SLACK_GITHUB_WEBHOOK_URL.
+    required: true
+  status:
+    description: success, or anything else for a failure (a job result such as failure or cancelled).
+    required: true
+  title:
+    description: What ran, shown in bold.
+    default: CVE Scanning
+  details:
+    description: Appended to a failure message, such as which scans failed.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WEBHOOK: ${{ inputs.webhook }}
+        STATUS: ${{ inputs.status }}
+        TITLE: ${{ inputs.title }}
+        DETAILS: ${{ inputs.details }}
+        REPOSITORY: ${{ github.repository }}
+        REF: ${{ github.head_ref || github.ref_name }}
+        EVENT: ${{ github.event_name }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        if [ -z "$WEBHOOK" ]; then
+          echo "::error::The Slack webhook is empty: is the secret shared with this repository?"
+          exit 1
+        fi
+        if [ "$STATUS" = success ]; then
+          text=":white_check_mark: *$TITLE* passed for \`$REPOSITORY\` on \`$REF\`."
+        else
+          text=":rotating_light: *$TITLE* failed for \`$REPOSITORY\` on \`$REF\` (triggered by \`$EVENT\`).${DETAILS:+ $DETAILS}"
+        fi
+        text="$text"$'\n'"<$RUN_URL|View run>"
+        jq -n --arg text "$text" '{text: $text}' \
+          | curl -sSf -X POST -H 'Content-type: application/json' --data @- "$WEBHOOK"

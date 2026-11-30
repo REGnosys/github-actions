@@ -1,0 +1,64 @@
+name: Base image CVE scan
+description: >-
+  Scans the image each Dockerfile's final stage is built FROM with Trivy, and fails on a HIGH or
+  CRITICAL CVE that has a fixed version and is not in the allow-list. Uploads one report per image.
+inputs:
+  dockerfiles:
+    description: Space-separated Dockerfile paths from the repository root; globs expand.
+    default: Dockerfile
+  allow-list:
+    description: Trivy ignore file listing the CVEs to skip, from the repository root.
+    required: true
+  trivy-version:
+    description: Trivy release to install.
+    default: v0.76.2
+  report-name:
+    description: Name of the uploaded report artifact.
+    default: Base Image CVE Scan Report
+outputs:
+  outcome:
+    description: >-
+      clean, or a comma-separated list of what failed: fixable CVEs, images not scanned,
+      Dockerfiles refused. Empty when the scan did not get as far as judging an image.
+    value: ${{ steps.scan.outputs.outcome }}
+runs:
+  using: composite
+  steps:
+    # The Trivy actions' tags were once force-pushed to malware; this exact tag is an immutable
+    # release, so it cannot be moved.
+    - uses: aquasecurity/setup-trivy@v0.3.1
+      with:
+        version: ${{ inputs.trivy-version }}
+        cache: true
+
+    - id: date
+      shell: sh
+      run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+    # Restore and save apart: the scan is expected to fail on a finding, and the combined
+    # actions/cache would then skip the save.
+    - uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/trivy
+        key: trivy-db-${{ steps.date.outputs.date }}
+        restore-keys: trivy-db-
+
+    - id: scan
+      shell: sh
+      env:
+        DOCKERFILES: ${{ inputs.dockerfiles }}
+        ALLOW_LIST: ${{ inputs.allow-list }}
+        REPORTS: ${{ github.workspace }}/base-image-reports
+      run: sh "$GITHUB_ACTION_PATH/scan-base-images.sh"
+
+    - if: always()
+      uses: actions/cache/save@v6
+      with:
+        path: ~/.cache/trivy
+        key: trivy-db-${{ steps.date.outputs.date }}
+
+    - if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.report-name }}
+        path: base-image-reports
