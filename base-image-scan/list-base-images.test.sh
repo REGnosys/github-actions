@@ -63,6 +63,43 @@ d="$(new_dir from-stage)"
 printf 'FROM alpine:3.22 AS base\nFROM base\n' >"$d/a.dockerfile"
 check "a final FROM naming an earlier stage fails" 1 "earlier stage base" "$d"
 
+# exact <name> <expected exit code> <expected output> <argument>... - runs the script with the
+# arguments given and compares all of its output, stdout and stderr
+exact() {
+  name="$1" expected_status="$2" expected_output="$3"; shift 3
+  status=0
+  output="$(sh "$SCRIPT" "$@" 2>&1)" || status=$?
+  if [ "$status" -eq "$expected_status" ] && [ "$output" = "$expected_output" ]; then PASS=$((PASS + 1)); else
+    FAIL=$((FAIL + 1)); echo "FAIL: $name (exit $status, expected $expected_status)"; echo "$output"
+  fi
+}
+
+d="$(new_dir stage-built)"
+printf 'FROM eclipse-temurin:25-jre-noble AS Base\nFROM base\n' >"$d/a.dockerfile"
+exact "with --build-stages, a final FROM naming an earlier stage lists the stage" 0 \
+  "$d/a.dockerfile stage base 0" --build-stages "$d/a.dockerfile"
+
+d="$(new_dir stage-runs)"
+printf 'FROM alpine:3.22 AS base\nRUN apk upgrade\nFROM base\nRUN apk add curl\nRUN <<EOF\nRUN not an instruction\nEOF\n' >"$d/a.dockerfile"
+exact "the stage line counts the final stage's own RUNs, not the named stage's or a heredoc's lines" 0 \
+  "$d/a.dockerfile stage base 2" --build-stages "$d/a.dockerfile"
+
+d="$(new_dir image-named-stage)"
+printf 'FROM stage:5000/app:1.0\n' >"$d/a.dockerfile"
+exact "an image whose name starts with stage: is listed as an image, with two fields" 0 \
+  "$d/a.dockerfile stage:5000/app:1.0" --build-stages "$d/a.dockerfile"
+
+exact "an unknown option stops the lister" 2 "unknown option --build-stage (the only one is --build-stages)" \
+  --build-stage "$d/a.dockerfile"
+
+d="$(new_dir stage-env-ignored)"
+printf 'FROM alpine:3.22 AS base\nFROM base\n' >"$d/a.dockerfile"
+status=0
+output="$(BUILD_STAGES=true sh "$SCRIPT" "$d/a.dockerfile" 2>&1)" || status=$?
+if [ "$status" -eq 1 ] && printf '%s' "$output" | grep -qF "build-stages: true"; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); echo "FAIL: the lister reads no BUILD_STAGES from its environment (exit $status)"; echo "$output"
+fi
+
 d="$(new_dir from-stage-other-case)"
 printf 'FROM node:24-alpine AS Build\nRUN npm ci\nFROM build\n' >"$d/a.dockerfile"
 check "a final FROM naming an earlier stage in another case fails" 1 "earlier stage build" "$d"
