@@ -9,6 +9,13 @@ inputs:
   allow-list:
     description: Trivy ignore file listing the CVEs to skip, from the repository root.
     required: true
+  build-stages:
+    description: >-
+      true to build a Dockerfile whose final FROM names an earlier stage up to that stage, from the
+      Dockerfile alone with no build context, and scan the image built, rather than refusing it.
+      RUN instructions the final stage adds on top are not part of that build, and are reported
+      as a warning. Needs a runner with a Docker daemon, such as ubuntu-latest (not ubuntu-slim).
+    default: 'false'
   trivy-version:
     description: Trivy release to install.
     default: v0.76.2
@@ -48,6 +55,7 @@ runs:
       env:
         DOCKERFILES: ${{ inputs.dockerfiles }}
         ALLOW_LIST: ${{ inputs.allow-list }}
+        BUILD_STAGES: ${{ inputs.build-stages }}
         REPORTS: ${{ github.workspace }}/base-image-reports
       run: sh "$GITHUB_ACTION_PATH/scan-base-images.sh"
 
