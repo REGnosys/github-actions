@@ -27,6 +27,9 @@ jobs:
   # right outcome, and the report must still upload (checked by the next job).
   base-image-scan:
     runs-on: ubuntu-slim
+    # Under ubuntu-slim's 15-minute hard limit, which discards the log of a job it stops, so a run
+    # that stalls is stopped here instead, with its log.
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
       - id: scan
