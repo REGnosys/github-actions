@@ -70,7 +70,8 @@ jobs:
           build-stages: 'true'
           report-name: base-image-scan-stage-test
       # The upgraded stage may or may not have a fixable CVE on the day; what this checks is that
-      # it was built and judged, rather than refused or left unscanned.
+      # it was built and judged, rather than refused or left unscanned, and that Trivy read the
+      # built image's OS packages.
       - env:
           SCAN_OUTCOME: ${{ steps.scan.outputs.outcome }}
         run: |
@@ -78,7 +79,7 @@ jobs:
             clean | "fixable CVEs") ;;
             *) echo "::error::expected the stage to be built and scanned, got '$SCAN_OUTCOME'"; exit 1 ;;
           esac
-          docker image inspect base-image-scan/stage:base >/dev/null
+          jq -e '[.Results[]? | select(.Class == "os-pkgs")] | length > 0' base-image-reports/stage.json >/dev/null
 
   # Posts to a local stand-in for the Slack webhook and checks the message it received.
   slack-notify:

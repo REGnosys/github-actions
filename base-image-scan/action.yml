@@ -11,9 +11,10 @@ inputs:
     required: true
   build-stages:
     description: >-
-      true to build a Dockerfile whose final FROM names an earlier stage up to that stage, from an
-      empty build context, and scan the image built, rather than refusing it. Needs a runner with
-      a Docker daemon, such as ubuntu-latest (not ubuntu-slim).
+      true to build a Dockerfile whose final FROM names an earlier stage up to that stage, from the
+      Dockerfile alone with no build context, and scan the image built, rather than refusing it.
+      RUN instructions the final stage adds on top are not part of that build, and are reported
+      as a warning. Needs a runner with a Docker daemon, such as ubuntu-latest (not ubuntu-slim).
     default: 'false'
   trivy-version:
     description: Trivy release to install.

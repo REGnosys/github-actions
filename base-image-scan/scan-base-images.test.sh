@@ -28,13 +28,14 @@ trap cleanup EXIT
 #   broken:N  exits 1 without a report, as Trivy does on a pull or database error
 #   silent:N  exits 0 without writing a report
 #   greedy:N  reads all of stdin, then reports clean
-#   base-image-scan/*  an image built from a stage: reports clean
+#   sha256:built-*  an image ID the docker stub built from a stage: reports clean
+#   stage:*   an image whose registry or repository is called stage: reports clean
 #   truncated:N  exits 0 with a report cut off mid-JSON
 #   langonly:N   exits 0 with language-package results but no OS packages
 STUB="$TMPROOT/trivy"
 cat >"$STUB" <<'STUB'
 #!/bin/sh
-echo "$*" >>"$TRIVY_CALLS"
+echo "$*" >>"$STUB_CALLS"
 out=""
 while [ $# -gt 1 ]; do
   case "$1" in --output) out="$2"; shift ;; esac
@@ -48,7 +49,8 @@ case "$1" in
   broken:*) echo "FATAL: unable to pull" >&2; exit 1 ;;
   silent:*) : ;;
   greedy:*) cat >/dev/null; echo "$clean" >"$out" ;;
-  base-image-scan/*) echo "$clean" >"$out" ;;
+  sha256:built-*) echo "$clean" >"$out" ;;
+  stage:*) echo "$clean" >"$out" ;;
   truncated:*) printf '{"Results":[{"Class":"os-pk' >"$out" ;;
   langonly:*) echo '{"Results":[{"Class":"lang-pkgs","Target":"x"}]}' >"$out" ;;
   *) exit 99 ;;
@@ -56,13 +58,29 @@ esac
 STUB
 chmod +x "$STUB"
 
-# The docker stub records its arguments, and fails the build when the Dockerfile's path holds
-# "broken".
+# The docker stub records its arguments, keeps the Dockerfile it reads on stdin in
+# $STUB_CALLS.dockerfile, and writes sha256:built-<target> to the --iidfile, unless the Dockerfile
+# holds one of these comments:
+#   # build: fails         exits 1 with a build error
+#   # build: times out     exits 124, as `timeout` does when it stops a command
+#   # build: no image id   exits 0 without writing the image ID
 DOCKER_STUB="$TMPROOT/docker"
 cat >"$DOCKER_STUB" <<'STUB'
 #!/bin/sh
-echo "docker $*" >>"$TRIVY_CALLS"
-case "$*" in *broken*) echo "ERROR: failed to solve" >&2; exit 1 ;; esac
+echo "docker $*" >>"$STUB_CALLS"
+dockerfile="$(cat)"
+printf '%s\n' "$dockerfile" >"$STUB_CALLS.dockerfile"
+iidfile=""; target=""
+while [ $# -gt 0 ]; do
+  case "$1" in --iidfile) iidfile="$2"; shift ;; --target) target="$2"; shift ;; esac
+  shift
+done
+case "$dockerfile" in
+  *"# build: fails"*) echo "ERROR: failed to solve" >&2; exit 1 ;;
+  *"# build: times out"*) exit 124 ;;
+  *"# build: no image id"*) exit 0 ;;
+esac
+printf 'sha256:built-%s' "$target" >"$iidfile"
 STUB
 chmod +x "$DOCKER_STUB"
 
@@ -85,10 +103,10 @@ dockerfiles() {
 stages=false
 run() {
   d="$1"
-  : >"$d.calls"; rm -f "$d.summary" "$d.outputs"
+  : >"$d.calls"; rm -f "$d.summary" "$d.outputs" "$d.calls.dockerfile"
   dockerfile_list="${2:-$(for f in "$d"/*.dockerfile; do printf '%s ' "$f"; done)}"
   status=0
-  output="$(cd "$d" && BUILD_STAGES="$stages" TRIVY="$STUB" DOCKER="$DOCKER_STUB" TRIVY_CALLS="$d.calls" DOCKERFILES="$dockerfile_list" ALLOW_LIST=allow.yaml \
+  output="$(cd "$d" && BUILD_STAGES="$stages" TRIVY="$STUB" DOCKER="$DOCKER_STUB" STUB_CALLS="$d.calls" DOCKERFILES="$dockerfile_list" ALLOW_LIST=allow.yaml \
     REPORTS="$d.reports" GITHUB_STEP_SUMMARY="$d.summary" GITHUB_OUTPUT="$d.outputs" sh "$SCRIPT" 2>&1)" || status=$?
   output="$output
 $(cat "$d.summary" "$d.outputs" "$d.calls" 2>/dev/null || true)"
@@ -161,7 +179,7 @@ expect "Dockerfiles of the same name in two folders keep apart reports" \
 d="$TMPROOT/defaults"; mkdir -p "$d"; printf 'FROM clean:1\n' >"$d/Dockerfile"
 : >"$d.calls"
 status=0
-output="$(cd "$d" && TRIVY="$STUB" TRIVY_CALLS="$d.calls" REPORTS="$d.reports" ALLOW_LIST=allow.yaml sh "$SCRIPT" 2>&1)" || status=$?
+output="$(cd "$d" && TRIVY="$STUB" STUB_CALLS="$d.calls" REPORTS="$d.reports" ALLOW_LIST=allow.yaml sh "$SCRIPT" 2>&1)" || status=$?
 output="$output
 $(cat "$d.calls")"
 expect "with no DOCKERFILES, ./Dockerfile is scanned" \
@@ -170,7 +188,7 @@ expect "with no DOCKERFILES, ./Dockerfile is scanned" \
 d="$TMPROOT/no-allow-list"; mkdir -p "$d"; printf 'FROM clean:1\n' >"$d/Dockerfile"
 : >"$d.calls"
 status=0
-output="$(cd "$d" && TRIVY="$STUB" TRIVY_CALLS="$d.calls" REPORTS="$d.reports" sh "$SCRIPT" 2>&1)" || status=$?
+output="$(cd "$d" && TRIVY="$STUB" STUB_CALLS="$d.calls" REPORTS="$d.reports" sh "$SCRIPT" 2>&1)" || status=$?
 expect "with no ALLOW_LIST, nothing is scanned" '[ $status -ne 0 ] && has "set ALLOW_LIST" && [ ! -s "$d.calls" ]'
 
 d="$TMPROOT/glob"; mkdir -p "$d/df"
@@ -180,10 +198,18 @@ expect "a glob in DOCKERFILES expands, and each file keeps its own name" \
   '[ $status -eq 1 ] && has ":white_check_mark: \`a\`" && has "fixable HIGH or CRITICAL CVE: b"'
 
 d="$TMPROOT/stage"; mkdir -p "$d"
-printf 'FROM clean:1 AS base\nRUN apt-get upgrade -y\nFROM base\n' >"$d/engine-dockerfile"
+printf 'FROM clean:1 AS base\nFROM base\n' >"$d/engine-dockerfile"
 stages=true; run "$d" "$d/engine-dockerfile"
-expect "with BUILD_STAGES=true, a final FROM naming a stage is built and the built image scanned" \
-  '[ $status -eq 0 ] && has "docker build --target base --file $d/engine-dockerfile --tag base-image-scan/engine-dockerfile:base" && has "base-image-scan/engine-dockerfile:base" && has ":white_check_mark: \`engine-dockerfile\`"'
+expect "with BUILD_STAGES=true, the stage is built from the Dockerfile alone and scanned by its image ID" \
+  '[ $status -eq 0 ] && has "docker build --pull --target base --iidfile $d.reports/engine-dockerfile.image-id -" && grep -q "image --image-src docker .* sha256:built-base$" "$d.calls" && has ":white_check_mark: \`engine-dockerfile\`: \`stage base, built\`" && ! has "RUN instruction"'
+expect "the build gets the Dockerfile on stdin and no context directory" \
+  'diff "$d/engine-dockerfile" "$d.calls.dockerfile" >/dev/null && grep -q -- " -$" "$d.calls"'
+
+d="$TMPROOT/stage-final-runs"; mkdir -p "$d"
+printf 'FROM clean:1 AS base\nFROM base\nRUN apk add curl\n' >"$d/a.dockerfile"
+stages=true; run "$d" "$d/a.dockerfile"
+expect "RUN instructions in the final stage are reported as not scanned, without failing the scan" \
+  '[ $status -eq 0 ] && has "its final stage runs 1 RUN instruction(s) on top of stage base" && summary_has "the final stage'"'"'s 1 RUN instruction(s) are not scanned"'
 
 d="$TMPROOT/stage-off"; mkdir -p "$d"
 printf 'FROM clean:1 AS base\nFROM base\n' >"$d/a.dockerfile"
@@ -191,12 +217,30 @@ run "$d" "$d/a.dockerfile"
 expect "without BUILD_STAGES, a final FROM naming a stage is refused and nothing is built" \
   '[ $status -eq 1 ] && has "outcome=Dockerfiles refused" && ! has "docker build"'
 
+d="$TMPROOT/image-named-stage"; mkdir -p "$d"
+printf 'FROM stage:5000/app:1.0\n' >"$d/a.dockerfile"
+run "$d" "$d/a.dockerfile"
+expect "an image whose name starts with stage: is scanned as an image, not built" \
+  '[ $status -eq 0 ] && grep -q "^image .* stage:5000/app:1.0$" "$d.calls" && ! has "docker build"'
+
 d="$TMPROOT/stage-broken"; mkdir -p "$d"
-printf 'FROM clean:1 AS base\nCOPY app.jar app.jar\nFROM base\n' >"$d/broken.dockerfile"
+printf 'FROM clean:1 AS base\n# build: fails\nFROM base\n' >"$d/broken.dockerfile"
 printf 'FROM clean:2\n' >"$d/ok.dockerfile"
 stages=true; run "$d" "$d/broken.dockerfile $d/ok.dockerfile"
-expect "a stage that fails to build is a failed scan, with its build log, and the others are still scanned" \
-  '[ $status -eq 1 ] && has "could not be scanned (docker build of stage base failed; see broken.build.log)" && [ -s "$d.reports/broken.build.log" ] && has ":white_check_mark: \`ok\`" && has "outcome=images not scanned" && ! grep -q "^image .*base-image-scan/broken" "$d.calls"'
+expect "a stage that fails to build is a failed scan, its build log printed, and the others still scanned" \
+  '[ $status -eq 1 ] && has "could not be scanned (docker build of stage base failed; see broken.build.log)" && has "ERROR: failed to solve" && [ -s "$d.reports/broken.build.log" ] && has ":white_check_mark: \`ok\`" && has "outcome=images not scanned" && ! grep -q "^image .*sha256:built" "$d.calls"'
+
+d="$TMPROOT/stage-timeout"; mkdir -p "$d"
+printf 'FROM clean:1 AS base\n# build: times out\nFROM base\n' >"$d/a.dockerfile"
+stages=true; run "$d" "$d/a.dockerfile"
+expect "a stage build that times out is reported as such" \
+  '[ $status -eq 1 ] && has "could not be scanned (docker build of stage base took longer than 20m)"'
+
+d="$TMPROOT/stage-no-id"; mkdir -p "$d"
+printf 'FROM clean:1 AS base\n# build: no image id\nFROM base\n' >"$d/a.dockerfile"
+stages=true; run "$d" "$d/a.dockerfile"
+expect "a build that reports success but writes no image ID is a failed scan, not a scan of nothing" \
+  '[ $status -eq 1 ] && has "could not be scanned (docker build of stage base failed" && ! grep -q "^image " "$d.calls"'
 
 d="$TMPROOT/stage-bad-value"; mkdir -p "$d"; printf 'FROM clean:1\n' >"$d/a.dockerfile"
 stages=True; run "$d" "$d/a.dockerfile"
