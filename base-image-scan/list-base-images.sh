@@ -6,12 +6,20 @@
 #
 #   <dockerfile> <image>
 #
+# or, when BUILD_STAGES is true and the final FROM names an earlier stage,
+#
+#   <dockerfile> stage:<stage name>
+#
+# for scan-base-images.sh to build that stage and scan the result. A stage that patches its base
+# image (apt-get upgrade, say) ships fewer CVEs than the image it starts from, so scanning that
+# image would report CVEs the shipped image no longer has.
+#
 # scan-base-images.sh scans each of these images with Trivy. Only the final stage is listed,
 # because it is the one that ships: earlier stages (a build image, say) run only during the build.
 #
 # Fails, naming the Dockerfile, when it does not exist or its final FROM cannot be scanned as
-# written: one with no FROM, one built FROM an ARG ($VAR), one built FROM an earlier stage, or one
-# whose image has no :tag or @digest. Skipping it would quietly drop that image from the scan.
+# written: one with no FROM, one built FROM an ARG ($VAR), one built FROM an earlier stage (unless
+# BUILD_STAGES is true), or one whose image has no :tag or @digest. Skipping it would quietly drop that image from the scan.
 # Requiring a tag or digest also refuses what the awk below does not model, such as
 # `FROM scratch`, rather than listing it as an image.
 #
@@ -22,6 +30,7 @@
 set -eu
 
 if [ "$#" -eq 0 ]; then set -- Dockerfile; fi
+build_stages="${BUILD_STAGES:-false}"
 
 status=0
 for file in "$@"; do
@@ -36,7 +45,7 @@ for file in "$@"; do
   # or script content, so its lines are skipped up to the delimiter, even one starting with FROM.
   # Only RUN, COPY and ADD take a heredoc, and only a << starting a word opens one: a shift
   # ($((1<<N))), a here-string (<<<) or a comment would otherwise hide the rest of the file.
-  if ! awk -v file="$file" '
+  if ! awk -v file="$file" -v build_stages="$build_stages" '
     heredoc != "" {
       line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line)
       if (line == heredoc) heredoc = ""
@@ -57,7 +66,8 @@ for file in "$@"; do
     END {
       if (last == "") { print file ": no FROM line" > "/dev/stderr"; exit 1 }
       if (last ~ /\$/) { print file ": final FROM uses an ARG (" last "), which this script cannot resolve" > "/dev/stderr"; exit 1 }
-      if (lastIsStage) { print file ": final FROM is the earlier stage " last ", not an image" > "/dev/stderr"; exit 1 }
+      if (lastIsStage && build_stages == "true") { print file " stage:" tolower(last); exit 0 }
+      if (lastIsStage) { print file ": final FROM is the earlier stage " last ", not an image (set BUILD_STAGES=true to build and scan it)" > "/dev/stderr"; exit 1 }
       # The tag or digest is in the last path segment, so a registry port (host:5000/image) is not one.
       n = split(last, segments, "/")
       if (segments[n] !~ /[:@]/) { print file ": final FROM " last " has no :tag or @digest, so it is not an image this script can scan" > "/dev/stderr"; exit 1 }

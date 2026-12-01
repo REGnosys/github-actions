@@ -39,6 +39,12 @@ jobs:
           details: 'Base images: ${{ needs.base-image-scan.outputs.outcome }}.'
 ```
 
+A Dockerfile whose final `FROM` names an earlier stage is refused, since there is no image to
+scan as written. When that stage patches its base image (`apt-get upgrade`, say), set
+`build-stages: 'true'`: the action builds the Dockerfile up to that stage, from an empty build
+context, and scans the image built, so CVEs the patch fixed are not reported. Building needs a
+Docker daemon, so run that job on `ubuntu-latest`, not `ubuntu-slim`.
+
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,
 so it is looked at again.

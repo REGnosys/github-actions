@@ -55,6 +55,31 @@ jobs:
           jq -e '[.Results[]?.Vulnerabilities[]?] | length > 0' reports/vulnerable.json >/dev/null
           test -s reports/vulnerable.txt
 
+  # With build-stages, a Dockerfile whose final FROM names an earlier stage is built and the result
+  # scanned. Building needs a Docker daemon, which ubuntu-slim does not have.
+  base-image-scan-stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: scan
+        uses: ./base-image-scan
+        continue-on-error: true
+        with:
+          dockerfiles: test-fixtures/stage.dockerfile
+          allow-list: test-fixtures/allow-list.yaml
+          build-stages: 'true'
+          report-name: base-image-scan-stage-test
+      # The upgraded stage may or may not have a fixable CVE on the day; what this checks is that
+      # it was built and judged, rather than refused or left unscanned.
+      - env:
+          SCAN_OUTCOME: ${{ steps.scan.outputs.outcome }}
+        run: |
+          case "$SCAN_OUTCOME" in
+            clean | "fixable CVEs") ;;
+            *) echo "::error::expected the stage to be built and scanned, got '$SCAN_OUTCOME'"; exit 1 ;;
+          esac
+          docker image inspect base-image-scan/stage:base >/dev/null
+
   # Posts to a local stand-in for the Slack webhook and checks the message it received.
   slack-notify:
     runs-on: ubuntu-slim

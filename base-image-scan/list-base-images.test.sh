@@ -63,6 +63,14 @@ d="$(new_dir from-stage)"
 printf 'FROM alpine:3.22 AS base\nFROM base\n' >"$d/a.dockerfile"
 check "a final FROM naming an earlier stage fails" 1 "earlier stage base" "$d"
 
+d="$(new_dir stage-built)"
+printf 'FROM eclipse-temurin:25-jre-noble AS Base\nRUN apt-get upgrade -y\nFROM base\nCOPY app.jar app.jar\n' >"$d/a.dockerfile"
+status=0
+output="$(BUILD_STAGES=true sh "$SCRIPT" "$d/a.dockerfile" 2>&1)" || status=$?
+if [ "$status" -eq 0 ] && [ "$output" = "$d/a.dockerfile stage:base" ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); echo "FAIL: with BUILD_STAGES=true, a final FROM naming an earlier stage lists the stage (exit $status)"; echo "$output"
+fi
+
 d="$(new_dir from-stage-other-case)"
 printf 'FROM node:24-alpine AS Build\nRUN npm ci\nFROM build\n' >"$d/a.dockerfile"
 check "a final FROM naming an earlier stage in another case fails" 1 "earlier stage build" "$d"
