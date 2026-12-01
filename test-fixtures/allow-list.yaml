@@ -1,0 +1,2 @@
+# Empty Trivy ignore file for the base-image-scan test in test.yml.
+vulnerabilities: []

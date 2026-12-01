@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # The actions this repo's own workflows and its composite actions use. Each composite action's
+  # folder is listed, since dependabot reads only the action.yml in the folders it is given.
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/base-image-scan"
+      - "/slack-notify"
+    schedule:
+      interval: monthly
+    pull-request-branch-name:
+      separator: "-"
+    labels:
+      - dependencies
+    open-pull-requests-limit: 3

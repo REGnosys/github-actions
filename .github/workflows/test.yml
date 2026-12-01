@@ -1,0 +1,107 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runners callers use, and macOS for its BSD awk and sed.
+        os: [ubuntu-slim, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sh base-image-scan/list-base-images.test.sh
+          sh base-image-scan/scan-base-images.test.sh
+
+  # Runs the action as a caller would, on an image with fixable CVEs: the scan must fail with the
+  # right outcome, and the report must still upload (checked by the next job).
+  base-image-scan:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v7
+      - id: scan
+        uses: ./base-image-scan
+        continue-on-error: true
+        with:
+          dockerfiles: test-fixtures/vulnerable.dockerfile
+          allow-list: test-fixtures/allow-list.yaml
+          report-name: base-image-scan-test
+      - env:
+          STEP_OUTCOME: ${{ steps.scan.outcome }}
+          SCAN_OUTCOME: ${{ steps.scan.outputs.outcome }}
+        run: |
+          test "$STEP_OUTCOME" = failure || { echo "::error::expected the scan to fail, got $STEP_OUTCOME"; exit 1; }
+          test "$SCAN_OUTCOME" = "fixable CVEs" || { echo "::error::expected outcome 'fixable CVEs', got '$SCAN_OUTCOME'"; exit 1; }
+
+  base-image-scan-report:
+    needs: base-image-scan
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: base-image-scan-test
+          path: reports
+      - run: |
+          jq -e '[.Results[]?.Vulnerabilities[]?] | length > 0' reports/vulnerable.json >/dev/null
+          test -s reports/vulnerable.txt
+
+  # Posts to a local stand-in for the Slack webhook and checks the message it received.
+  slack-notify:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start a stand-in webhook
+        run: |
+          export BODY="$RUNNER_TEMP/slack-body.json"
+          echo "BODY=$BODY" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/webhook.py" <<'PY'
+          import http.server, os
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  length = int(self.headers["Content-Length"])
+                  with open(os.environ["BODY"], "wb") as f:
+                      f.write(self.rfile.read(length))
+                  self.send_response(200)
+                  self.end_headers()
+          http.server.HTTPServer(("127.0.0.1", 8765), Handler).serve_forever()
+          PY
+          nohup python3 "$RUNNER_TEMP/webhook.py" >/dev/null 2>&1 &
+          for _ in $(seq 20); do curl -s -o /dev/null http://127.0.0.1:8765 && exit 0; sleep 0.5; done
+          echo "::error::the stand-in webhook did not start"; exit 1
+
+      - uses: ./slack-notify
+        with:
+          webhook: http://127.0.0.1:8765
+          status: failure
+          details: 'Base images: failure (fixable CVEs).'
+      - run: |
+          jq -e '.text | startswith(":rotating_light: *CVE Scanning* failed for `${{ github.repository }}`")' "$BODY"
+          jq -e '.text | contains("Base images: failure (fixable CVEs).")' "$BODY"
+          jq -e '.text | contains("|View run>")' "$BODY"
+
+      - uses: ./slack-notify
+        with:
+          webhook: http://127.0.0.1:8765
+          status: success
+      - run: |
+          jq -e '.text | startswith(":white_check_mark: *CVE Scanning* passed")' "$BODY"
+
+      - id: empty
+        uses: ./slack-notify
+        continue-on-error: true
+        with:
+          webhook: ''
+          status: success
+      - env:
+          OUTCOME: ${{ steps.empty.outcome }}
+        run: test "$OUTCOME" = failure || { echo "::error::an empty webhook should fail, got $OUTCOME"; exit 1; }
