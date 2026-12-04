@@ -60,6 +60,7 @@ expect() {
   fi
 }
 has_mvn_arg() { printf '%s\n' "$mvn_args" | grep -qxF -- "$1"; }
+has_output() { printf '%s\n' "$outputs" | grep -qxF -- "$1"; }
 
 nvd update
 expect "update runs update-only at the version in dependency-check-version, on the resolved data directory, under timeout with a kill" \
@@ -86,22 +87,22 @@ expect "a file rewritten with other content of the same size changes the fingerp
 
 # decide, with the data as it now is ($second) or as it was before ($first)
 nvd decide UPDATE_OUTCOME=success CACHE_HIT= BEFORE="$first"
-expect "a complete update is saved under today's key" '[ "$outputs" = "save=today" ]'
+expect "a complete update is saved under today's key, and decide hands the save its partial key" 'has_output save=today && has_output partial-key=nvd-data-2026-12-04-partial'
 nvd decide UPDATE_OUTCOME=success CACHE_HIT=true BEFORE="$first"
-expect "a complete update is not saved when the restore found today's key" '[ "$outputs" = "save=none" ]'
+expect "a complete update is not saved when the restore found today's key" 'has_output save=none'
 nvd decide UPDATE_OUTCOME=failure CACHE_HIT= BEFORE="$first"
-expect "a failed update that changed the data is saved under a key of its own" '[ "$outputs" = "save=partial" ]'
+expect "a failed update that changed the data is saved under a key of its own" 'has_output save=partial'
 nvd decide UPDATE_OUTCOME=cancelled CACHE_HIT=true BEFORE="$first"
-expect "a cancelled update that changed the data is saved under a key of its own" '[ "$outputs" = "save=partial" ]'
+expect "a cancelled update that changed the data is saved under a key of its own" 'has_output save=partial'
 nvd decide UPDATE_OUTCOME=failure CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-03 BEFORE="$first"
-expect "a failed update that changed data restored from an earlier day is saved as today's partial" '[ "$outputs" = "save=partial" ]'
+expect "a failed update that changed data restored from an earlier day is saved as today's partial" 'has_output save=partial'
 nvd decide UPDATE_OUTCOME=failure CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-04-partial BEFORE="$first"
 expect "a failed update is not saved when today's partial key was what the restore found, and it says why" \
-  '[ "$outputs" = "save=none" ] && printf "%s" "$output" | grep -qF "already cached (nvd-data-2026-12-04-partial)"'
+  'has_output save=none && printf "%s" "$output" | grep -qF "already cached (nvd-data-2026-12-04-partial)"'
 nvd decide UPDATE_OUTCOME=failure CACHE_HIT= BEFORE="$second"
-expect "a failed update that changed nothing is not saved" '[ "$outputs" = "save=none" ]'
+expect "a failed update that changed nothing is not saved" 'has_output save=none'
 nvd decide UPDATE_OUTCOME=skipped CACHE_HIT= BEFORE="$second"
-expect "an update that did not run is not saved" '[ "$outputs" = "save=none" ]'
+expect "an update that did not run is not saved" 'has_output save=none'
 
 nvd decide CACHE_HIT= BEFORE="$second"
 expect "decide without UPDATE_OUTCOME stops" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF UPDATE_OUTCOME'

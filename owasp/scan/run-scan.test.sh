@@ -36,10 +36,11 @@ mkdir -p "$ROOT/sub" "$FAKE_HOME"
 VERSION="$(cat "$(dirname "$SCRIPT")/../dependency-check-version")"
 
 # The variables owasp/scan's action.yml passes, at its default inputs apart from oss-index false,
-# which needs no credentials, and NAME=demo.
+# which needs no credentials, with NAME=demo and a run by someone other than Dependabot.
 DEFAULTS=(NAME=demo GOAL=aggregate WORKING_DIRECTORY=. SUPPRESSION_FILES= OUTPUT_DIRECTORY=reports
   DATA_DIRECTORY=.dependency-check-data PLUGIN_VERSION= FAIL_ON_CVSS=7 OSS_INDEX=false
-  OSS_INDEX_USERNAME= OSS_INDEX_TOKEN= NODE_AUDIT=false SCAN_DIRECTORIES= EXTRA_ARGS= UPLOAD=true)
+  OSS_INDEX_USERNAME= OSS_INDEX_TOKEN= NODE_AUDIT=false SCAN_DIRECTORIES= EXTRA_ARGS= UPLOAD=true
+  ACTOR=a-developer)
 
 # run_with <VAR=value>... - runs the script with exactly these variables, besides the stub's;
 # sets $status, $output (its log), $args (Maven's arguments, one per line) and $outputs (what it
@@ -92,7 +93,7 @@ scan DATA_DIRECTORY="~/nvd" OUTPUT_DIRECTORY="~/reports" SUPPRESSION_FILES="~/al
 expect "a ~ path is from the home directory, as actions/cache and the upload read it" \
   'has_arg "-DdataDirectory=$FAKE_HOME/nvd" && has_arg "-Dodc.outputDirectory=$FAKE_HOME/reports" && has_arg "-DsuppressionFiles=$FAKE_HOME/allow-list.xml" && [ "$outputs" = "report-directory=$FAKE_HOME/reports" ]'
 
-scan NODE_AUDIT=true OSS_INDEX=true OSS_INDEX_USERNAME=user OSS_INDEX_TOKEN=s3cret
+scan NODE_AUDIT=true OSS_INDEX=auto OSS_INDEX_USERNAME=user OSS_INDEX_TOKEN=s3cret
 expect "node audit and OSS Index credentials are passed, and the token is masked in the log" \
   'has_arg "-DnodeAuditAnalyzerEnabled=true" && has_arg "-DossIndexAnalyzerEnabled=true" && has_arg "-DossIndexUsername=user" && has_arg "-DossIndexPassword=s3cret" && logged "-DossIndexPassword=***" && ! logged s3cret'
 
@@ -130,22 +131,34 @@ expect "a node-audit other than true or false stops it" '[ $status -eq 2 ] && lo
 scan UPLOAD=yes
 expect "an upload other than true or false stops it" '[ $status -eq 2 ] && logged "upload must be true or false" && [ -z "$args" ]'
 
-scan OSS_INDEX=true
-expect "oss-index true with both credentials empty stops it, rather than scanning without OSS Index" \
-  '[ $status -eq 2 ] && logged "oss-index is true but" && logged "are the OSS Index secrets shared" && [ -z "$args" ]'
-
-scan OSS_INDEX=true OSS_INDEX_USERNAME=user
-expect "oss-index true with a username but no token stops it" '[ $status -eq 2 ] && logged "oss-index is true but" && [ -z "$args" ]'
-
-scan OSS_INDEX=true OSS_INDEX_TOKEN=s3cret
-expect "oss-index true with a token but no username stops it" '[ $status -eq 2 ] && logged "oss-index is true but" && [ -z "$args" ]'
-
-scan OSS_INDEX=false OSS_INDEX_USERNAME=user OSS_INDEX_TOKEN=s3cret
-expect "oss-index false with credentials given stops it, rather than ignoring them" \
-  '[ $status -eq 2 ] && logged "oss-index is false" && [ -z "$args" ]'
-
-scan OSS_INDEX=yes
-expect "an oss-index other than true or false stops it" '[ $status -eq 2 ] && logged "oss-index must be true or false" && [ -z "$args" ]'
+# oss-index, credentials and actor, and what the scan does: on, off (with a notice on a Dependabot
+# run), or stopped with the message given. One row per case: mode|username|token|actor|outcome.
+while IFS='|' read -r mode user token actor outcome; do
+  [ -n "$mode" ] || continue
+  scan OSS_INDEX="$mode" OSS_INDEX_USERNAME="$user" OSS_INDEX_TOKEN="$token" ACTOR="$actor"
+  case "$outcome" in
+    on) expect "oss-index $mode, user '$user', token '$token', actor $actor: OSS Index on" \
+      '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=true"' ;;
+    off) expect "oss-index $mode, user '$user', token '$token', actor $actor: OSS Index off" \
+      '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=false" && lacks_arg "ossIndexUsername"' ;;
+    off-notice) expect "oss-index $mode with no credentials on a Dependabot run: OSS Index off, with a notice" \
+      '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=false" && logged "A Dependabot run gets no OSS Index secrets"' ;;
+    *) expect "oss-index $mode, user '$user', token '$token', actor $actor: stops with \"$outcome\"" \
+      '[ $status -eq 2 ] && logged "$outcome" && [ -z "$args" ]' ;;
+  esac
+done <<'CASES'
+auto|user|s3cret|a-developer|on
+auto|user|s3cret|dependabot[bot]|on
+auto|||dependabot[bot]|off-notice
+auto|||a-developer|are the OSS Index secrets shared
+auto|user||dependabot[bot]|go together
+true|user|s3cret|a-developer|on
+true|||dependabot[bot]|oss-index is true but no OSS Index credentials
+true||s3cret|a-developer|go together
+false|||a-developer|off
+false|user|s3cret|dependabot[bot]|oss-index is false
+yes|user|s3cret|a-developer|oss-index must be auto, true or false
+CASES
 
 # Each input the action passes, left unset on its own, stops the script before Maven runs, rather
 # than being taken as a default here.

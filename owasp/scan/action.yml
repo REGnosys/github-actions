@@ -32,14 +32,16 @@ inputs:
     default: '7'
   oss-index:
     description: >-
-      true (the default) to run the OSS Index analyzer, which then needs both credentials below:
-      an empty one stops the scan, rather than scanning without it. false to scan without it.
-    default: 'true'
+      Whether the OSS Index analyzer runs. auto (the default): with both credentials below; without
+      them only on a Dependabot run, which gets no Actions secrets, and anywhere else no credentials
+      stop the scan, rather than it scanning without OSS Index. true: always, so both are needed.
+      false: never, so neither may be given.
+    default: auto
   oss-index-username:
-    description: OSS Index username, usually secrets.OSS_INDEX_USERNAME; empty when oss-index is false.
+    description: OSS Index username, usually secrets.OSS_INDEX_USERNAME.
     default: ''
   oss-index-token:
-    description: OSS Index token, usually secrets.OSS_INDEX_TOKEN; empty when oss-index is false.
+    description: OSS Index token, usually secrets.OSS_INDEX_TOKEN.
     default: ''
   node-audit:
     description: true to run the npm audit analyzer over package-lock.json files.
@@ -73,6 +75,7 @@ runs:
         PLUGIN_VERSION: ${{ inputs.plugin-version }}
         FAIL_ON_CVSS: ${{ inputs.fail-on-cvss }}
         OSS_INDEX: ${{ inputs.oss-index }}
+        ACTOR: ${{ github.actor }}
         OSS_INDEX_USERNAME: ${{ inputs.oss-index-username }}
         OSS_INDEX_TOKEN: ${{ inputs.oss-index-token }}
         NODE_AUDIT: ${{ inputs.node-audit }}

@@ -76,9 +76,10 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
 `steps.nvd.outputs.update-outcome` is `failure` when the update did not complete, so the scan ran
 on the data from an earlier run.
 
-`owasp/scan` runs the OSS Index analyzer unless `oss-index: 'false'`, and stops when either OSS
-Index secret is empty, so a secret that is not shared with the repository fails the scan instead
-of quietly scanning without OSS Index.
+`owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
+stops, so a secret that is not shared with the repository fails the scan instead of quietly
+scanning without OSS Index; only a Dependabot run, which gets no Actions secrets, scans without
+it, with a notice. Set `oss-index: 'false'` to scan without OSS Index on purpose.
 
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,

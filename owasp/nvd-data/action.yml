@@ -91,4 +91,4 @@ runs:
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.data-directory }}
-        key: ${{ steps.restore.outputs.cache-primary-key }}-partial
+        key: ${{ steps.decide.outputs.partial-key }}
