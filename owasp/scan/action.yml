@@ -1,0 +1,85 @@
+name: OWASP dependency-check scan
+description: >-
+  Runs one OWASP dependency-check scan (aggregate or check) with the flags every REGnosys scan
+  shares, against the NVD data owasp/nvd-data keeps, failing at the CVSS threshold, and uploads
+  the HTML report.
+inputs:
+  name:
+    description: The project name the report shows.
+    required: true
+  goal:
+    description: aggregate (a Maven reactor, the default) or check (one project, or scan-directories).
+    default: aggregate
+  working-directory:
+    description: Where Maven runs. Paths here and below are absolute, ~ for the home directory, or from the repository root.
+    default: .
+  suppression-files:
+    description: dependency-check suppression files, separated by commas or newlines.
+    default: ''
+  output-directory:
+    description: >-
+      Where the report goes. A report already there is removed first. Give each owasp/scan step in
+      a job its own, so a scan that stops early cannot upload another's report.
+    default: reports
+  data-directory:
+    description: The NVD data; the same as owasp/nvd-data's.
+    default: .dependency-check-data
+  plugin-version:
+    description: dependency-check-maven version; empty for the one in owasp/dependency-check-version, which owasp/nvd-data uses too.
+    default: ''
+  fail-on-cvss:
+    description: The CVSS score, 0 to 11, at or above which a finding fails the scan.
+    default: '7'
+  oss-index-username:
+    description: OSS Index username; with oss-index-token, the OSS Index analyzer runs.
+    default: ''
+  oss-index-token:
+    description: OSS Index token; given with oss-index-username or not at all.
+    default: ''
+  node-audit:
+    description: true to run the npm audit analyzer over package-lock.json files.
+    default: 'false'
+  scan-directories:
+    description: Extra folders to scan, separated by commas or newlines, such as npm projects that are not Maven modules.
+    default: ''
+  extra-args:
+    description: Further Maven arguments, split on spaces and newlines, such as -P regnosys or -s settings.xml (read from working-directory).
+    default: ''
+  upload:
+    description: true to upload output-directory as an artifact, even when the scan fails.
+    default: 'true'
+  report-name:
+    description: >-
+      Name of the uploaded artifact. An artifact name can be uploaded once per workflow run, so
+      each owasp/scan step in a workflow needs its own (a backend and an npm scan, say).
+    default: CVE Scan Report
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        GOAL: ${{ inputs.goal }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        SUPPRESSION_FILES: ${{ inputs.suppression-files }}
+        OUTPUT_DIRECTORY: ${{ inputs.output-directory }}
+        DATA_DIRECTORY: ${{ inputs.data-directory }}
+        PLUGIN_VERSION: ${{ inputs.plugin-version }}
+        FAIL_ON_CVSS: ${{ inputs.fail-on-cvss }}
+        OSS_INDEX_USERNAME: ${{ inputs.oss-index-username }}
+        OSS_INDEX_TOKEN: ${{ inputs.oss-index-token }}
+        NODE_AUDIT: ${{ inputs.node-audit }}
+        SCAN_DIRECTORIES: ${{ inputs.scan-directories }}
+        EXTRA_ARGS: ${{ inputs.extra-args }}
+        UPLOAD: ${{ inputs.upload }}
+      run: bash "$GITHUB_ACTION_PATH/run-scan.sh"
+
+    # always(), so a scan that fails on a finding still uploads the report that says which. The
+    # path is the one run-scan.sh resolved and wrote to, or the input as given when it stopped
+    # before resolving it.
+    - if: always() && inputs.upload == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.report-name }}
+        path: ${{ steps.scan.outputs.report-directory || inputs.output-directory }}

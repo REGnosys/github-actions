@@ -22,6 +22,70 @@ jobs:
       - run: |
           sh base-image-scan/list-base-images.test.sh
           sh base-image-scan/scan-base-images.test.sh
+          bash owasp/scan/run-scan.test.sh
+          bash owasp/nvd-data/nvd-data.test.sh
+
+  # Runs owasp/scan as a caller would, with a stub Maven that writes a report and fails as a scan
+  # with a finding does: the step must fail, and the report must still upload (checked by the
+  # next job).
+  owasp-scan:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put a stub Maven on the PATH
+        run: echo "$GITHUB_WORKSPACE/test-fixtures/maven-finding" >> "$GITHUB_PATH"
+      - id: scan
+        uses: ./owasp/scan
+        continue-on-error: true
+        with:
+          name: owasp-scan-test
+          suppression-files: allow-list.xml
+          node-audit: 'true'
+          report-name: owasp-scan-test
+      - env:
+          STEP_OUTCOME: ${{ steps.scan.outcome }}
+        run: |
+          test "$STEP_OUTCOME" = failure || { echo "::error::expected the scan to fail, got $STEP_OUTCOME"; exit 1; }
+          grep -qx "org.owasp:dependency-check-maven:$(cat owasp/dependency-check-version):aggregate" reports/args.txt
+          grep -qx -- "-DsuppressionFiles=$GITHUB_WORKSPACE/allow-list.xml" reports/args.txt
+          grep -qx -- "-DnodeAuditAnalyzerEnabled=true" reports/args.txt
+
+  owasp-scan-report:
+    needs: owasp-scan
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: owasp-scan-test
+          path: reports
+      - run: test -s reports/dependency-check-report.html
+
+  # Runs owasp/nvd-data with a stub Maven: an update that succeeds reports success, and one that
+  # cannot run (no API key) reports failure without failing the job.
+  owasp-nvd-data:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put a stub Maven on the PATH
+        run: echo "$GITHUB_WORKSPACE/test-fixtures/maven-recorder" >> "$GITHUB_PATH"
+      - id: updated
+        uses: ./owasp/nvd-data
+        with:
+          nvd-api-key: test-key
+          data-directory: test-nvd-data
+      - id: no-key
+        uses: ./owasp/nvd-data
+        with:
+          nvd-api-key: ''
+          data-directory: test-nvd-data
+      - env:
+          UPDATED: ${{ steps.updated.outputs.update-outcome }}
+          NO_KEY: ${{ steps.no-key.outputs.update-outcome }}
+        run: |
+          test "$UPDATED" = success || { echo "::error::expected success, got '$UPDATED'"; exit 1; }
+          test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
+          grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"
+          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 1
 
   # Runs the action as a caller would, on an image with fixable CVEs: the scan must fail with the
   # right outcome, and the report must still upload (checked by the next job).
