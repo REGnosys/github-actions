@@ -67,11 +67,20 @@ runs:
           -DnvdMaxRetryCount=30 \
           -DnvdApiResultsPerPage=1000
 
-    # always(): data from an update that failed or timed out part-way is still worth keeping. Not
-    # when the restore found today's key, which cannot be saved over, and not when the update
-    # never ran (no key), so today's key stays free for a run that does update.
-    - if: always() && steps.restore.outputs.cache-hit != 'true' && inputs.nvd-api-key != ''
+    # A complete update is saved under today's key, unless the restore already found that key,
+    # which cannot be saved over.
+    - if: always() && steps.update.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.data-directory }}
         key: ${{ steps.restore.outputs.cache-primary-key }}
+
+    # An update that failed or timed out part-way is still worth keeping, but under a key of its
+    # own: under today's key it would keep a later run that day from saving a complete update.
+    # The restore's prefix matches it, newest first, so the next run resumes from it. Not when the
+    # update never ran (no key), since the data is then just what was restored.
+    - if: always() && steps.update.outcome == 'failure' && inputs.nvd-api-key != ''
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ inputs.data-directory }}
+        key: ${{ steps.restore.outputs.cache-primary-key }}-partial-${{ github.run_id }}-${{ github.run_attempt }}

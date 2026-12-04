@@ -75,6 +75,10 @@ expect "node audit and OSS Index credentials are passed, and the token is masked
 scan EXTRA_ARGS="-P regnosys -s settings.xml"
 expect "extra arguments are split on spaces" 'arg "-P" && arg "regnosys" && arg "-s" && arg "settings.xml"'
 
+scan EXTRA_ARGS=" " SUPPRESSION_FILES=" , " SCAN_DIRECTORY=","
+expect "blank extra arguments, suppression files and scan directories add nothing" \
+  '[ $status -eq 0 ] && no_arg "suppressionFiles" && no_arg "scanDirectory" && [ "$(printf "%s\n" "$args" | grep -c .)" -eq 10 ]'
+
 scan STUB_EXIT=1
 expect "a failing scan fails with Maven's status" '[ $status -eq 1 ]'
 
@@ -86,6 +90,9 @@ expect "a node-audit other than true or false stops it" '[ $status -eq 2 ] && pr
 
 scan FAIL_ON_CVSS=high
 expect "a threshold that is not a score stops it" '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "fail-on-cvss must be" && [ -z "$args" ]'
+
+scan FAIL_ON_CVSS=11.5
+expect "a threshold above 11 stops it" '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "fail-on-cvss must be" && [ -z "$args" ]'
 
 scan OSS_INDEX_USERNAME=user
 expect "one OSS Index credential without the other stops it, rather than scanning without OSS Index" \

@@ -47,7 +47,9 @@ inputs:
     description: true to upload output-directory as an artifact, even when the scan fails.
     default: 'true'
   report-name:
-    description: Name of the uploaded artifact.
+    description: >-
+      Name of the uploaded artifact. An artifact name can be uploaded once per workflow run, so
+      each owasp/scan step in a workflow needs its own (a backend and an npm scan, say).
     default: CVE Scan Report
 runs:
   using: composite

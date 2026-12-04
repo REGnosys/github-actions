@@ -45,7 +45,7 @@ ROOT="${GITHUB_WORKSPACE:-$PWD}"
 case "$GOAL" in aggregate | check) ;; *) fail "goal must be aggregate or check, not '$GOAL'" ;; esac
 case "$NODE_AUDIT" in true | false) ;; *) fail "node-audit must be true or false, not '$NODE_AUDIT'" ;; esac
 case "$UPLOAD" in true | false) ;; *) fail "upload must be true or false, not '$UPLOAD'" ;; esac
-[[ "$FAIL_ON_CVSS" =~ ^([0-9]|10|11)(\.[0-9]+)?$ ]] || fail "fail-on-cvss must be a CVSS score from 0 to 11, not '$FAIL_ON_CVSS'"
+[[ "$FAIL_ON_CVSS" =~ ^(([0-9]|10)(\.[0-9]+)?|11(\.0+)?)$ ]] || fail "fail-on-cvss must be a CVSS score from 0 to 11, not '$FAIL_ON_CVSS'"
 [ -z "$OSS_INDEX_USERNAME$OSS_INDEX_TOKEN" ] || { [ -n "$OSS_INDEX_USERNAME" ] && [ -n "$OSS_INDEX_TOKEN" ]; } ||
   fail "oss-index-username and oss-index-token go together: one was given without the other"
 
@@ -53,9 +53,9 @@ case "$UPLOAD" in true | false) ;; *) fail "upload must be true or false, not '$
 absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$ROOT" "$1" ;; esac; }
 # absolute_list <comma-separated paths>
 absolute_list() {
-  local out="" item
+  local out="" item items
   IFS=',' read -ra items <<<"$1"
-  for item in "${items[@]}"; do
+  for item in ${items[@]+"${items[@]}"}; do
     item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
     [ -n "$item" ] || continue
     out="${out:+$out,}$(absolute "$item")"
@@ -73,17 +73,18 @@ args=(
   "-DfailBuildOnCVSS=$FAIL_ON_CVSS"
   "-DnodeAuditAnalyzerEnabled=$NODE_AUDIT"
 )
-if [ -n "$SUPPRESSION_FILES" ]; then args+=("-DsuppressionFiles=$(absolute_list "$SUPPRESSION_FILES")"); fi
+suppression_files="$(absolute_list "$SUPPRESSION_FILES")"
+if [ -n "$suppression_files" ]; then args+=("-DsuppressionFiles=$suppression_files"); fi
 if [ -n "$OSS_INDEX_USERNAME" ]; then
   args+=(-DossIndexAnalyzerEnabled=true "-DossIndexUsername=$OSS_INDEX_USERNAME" "-DossIndexPassword=$OSS_INDEX_TOKEN")
 else
   args+=(-DossIndexAnalyzerEnabled=false)
 fi
-if [ -n "$SCAN_DIRECTORY" ]; then args+=("-DscanDirectory=$(absolute_list "$SCAN_DIRECTORY")"); fi
-if [ -n "$EXTRA_ARGS" ]; then
-  read -ra extra <<<"$EXTRA_ARGS"
-  args+=("${extra[@]}")
-fi
+scan_directories="$(absolute_list "$SCAN_DIRECTORY")"
+if [ -n "$scan_directories" ]; then args+=("-DscanDirectory=$scan_directories"); fi
+read -ra extra <<<"$EXTRA_ARGS"
+# bash 3.2 (macOS) treats an empty array as unset under set -u.
+args+=(${extra[@]+"${extra[@]}"})
 
 cd "$(absolute "$WORKING_DIRECTORY")"
 # The command as run, with the OSS Index token masked.
