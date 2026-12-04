@@ -41,6 +41,7 @@ jobs:
           name: owasp-scan-test
           suppression-files: allow-list.xml
           node-audit: 'true'
+          oss-index: 'false'
           report-name: owasp-scan-test
       - env:
           STEP_OUTCOME: ${{ steps.scan.outcome }}

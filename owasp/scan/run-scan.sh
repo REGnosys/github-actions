@@ -4,15 +4,16 @@
 #
 # Runs dependency-check-maven's aggregate or check goal against the NVD data owasp/nvd-data keeps,
 # with the flags every REGnosys scan shares: HTML report, fail at the CVSS threshold, no NVD update
-# (owasp/nvd-data does that), the caller's suppression files, and OSS Index when credentials are
-# given. Exits with Maven's status, so a finding at or above the threshold fails the step.
+# (owasp/nvd-data does that), the caller's suppression files, and OSS Index as OSS_INDEX says.
+# Exits with Maven's status, so a finding at or above the threshold fails the step.
 #
 # What each input means, and its default, is in owasp/scan's action.yml, which passes each one as
 # an environment variable of the same name in upper case (NAME, GOAL, WORKING_DIRECTORY,
-# SUPPRESSION_FILES, OUTPUT_DIRECTORY, DATA_DIRECTORY, PLUGIN_VERSION, FAIL_ON_CVSS,
-# OSS_INDEX_USERNAME, OSS_INDEX_TOKEN, NODE_AUDIT, SCAN_DIRECTORIES, EXTRA_ARGS, UPLOAD). Every one
-# must be set. SUPPRESSION_FILES, PLUGIN_VERSION, the two OSS Index ones, SCAN_DIRECTORIES and
-# EXTRA_ARGS may be empty; the others may not.
+# SUPPRESSION_FILES, OUTPUT_DIRECTORY, DATA_DIRECTORY, PLUGIN_VERSION, FAIL_ON_CVSS, OSS_INDEX,
+# OSS_INDEX_USERNAME, OSS_INDEX_TOKEN, NODE_AUDIT, SCAN_DIRECTORIES, EXTRA_ARGS, UPLOAD). It also
+# passes RUN_HAS_NO_SECRETS, true or false, which it works out from the run (see oss-index there).
+# Every one must be set. SUPPRESSION_FILES, PLUGIN_VERSION, the two OSS Index credentials,
+# SCAN_DIRECTORIES and EXTRA_ARGS may be empty; the others may not.
 #
 # Paths are resolved as owasp/common.sh says, apart from those inside EXTRA_ARGS (-s settings.xml),
 # which Maven reads from WORKING_DIRECTORY. Optional: MVN, the Maven command (default mvn), and
@@ -21,7 +22,7 @@
 #
 # A value it cannot use stops it with exit status 2 before Maven runs, rather than being ignored:
 # a goal other than aggregate or check, a boolean other than true or false, a threshold outside
-# 0 to 11, or one OSS Index credential without the other.
+# 0 to 11, or OSS Index credentials that do not fit OSS_INDEX, as action.yml's oss-index says.
 
 set -euo pipefail
 
@@ -32,16 +33,31 @@ fail() { echo "::error::$1" >&2; exit 2; }
 
 : "${NAME:?set NAME to the project name the report shows}" "${GOAL:?}" "${WORKING_DIRECTORY:?}"
 : "${OUTPUT_DIRECTORY:?}" "${DATA_DIRECTORY:?}" "${FAIL_ON_CVSS:?}" "${NODE_AUDIT:?}" "${UPLOAD:?}"
-: "${SUPPRESSION_FILES?}" "${PLUGIN_VERSION?}" "${OSS_INDEX_USERNAME?}" "${OSS_INDEX_TOKEN?}"
-: "${SCAN_DIRECTORIES?}" "${EXTRA_ARGS?}"
+: "${OSS_INDEX:?}" "${SUPPRESSION_FILES?}" "${PLUGIN_VERSION?}" "${OSS_INDEX_USERNAME?}"
+: "${OSS_INDEX_TOKEN?}" "${SCAN_DIRECTORIES?}" "${EXTRA_ARGS?}" "${RUN_HAS_NO_SECRETS:?}"
 MVN="${MVN:-mvn}"
 
 case "$GOAL" in aggregate | check) ;; *) fail "goal must be aggregate or check, not '$GOAL'" ;; esac
 case "$NODE_AUDIT" in true | false) ;; *) fail "node-audit must be true or false, not '$NODE_AUDIT'" ;; esac
 case "$UPLOAD" in true | false) ;; *) fail "upload must be true or false, not '$UPLOAD'" ;; esac
+case "$OSS_INDEX" in auto | true | false) ;; *) fail "oss-index must be auto, true or false, not '$OSS_INDEX'" ;; esac
+case "$RUN_HAS_NO_SECRETS" in true | false) ;; *) fail "RUN_HAS_NO_SECRETS must be true or false, not '$RUN_HAS_NO_SECRETS'" ;; esac
 [[ "$FAIL_ON_CVSS" =~ ^(([0-9]|10)(\.[0-9]+)?|11(\.0+)?)$ ]] || fail "fail-on-cvss must be a CVSS score from 0 to 11, not '$FAIL_ON_CVSS'"
-[ -z "$OSS_INDEX_USERNAME$OSS_INDEX_TOKEN" ] || { [ -n "$OSS_INDEX_USERNAME" ] && [ -n "$OSS_INDEX_TOKEN" ]; } ||
-  fail "oss-index-username and oss-index-token go together: one was given without the other"
+# Whether the OSS Index analyzer runs, by the rule in the oss-index description in action.yml.
+if [ -n "$OSS_INDEX_USERNAME" ] && [ -n "$OSS_INDEX_TOKEN" ]; then credentials=both
+elif [ -z "$OSS_INDEX_USERNAME$OSS_INDEX_TOKEN" ]; then credentials=none
+else fail "oss-index-username and oss-index-token go together: one was given without the other"; fi
+case "$OSS_INDEX/$credentials" in
+  auto/both | true/both) oss_index_enabled=true ;;
+  false/none) oss_index_enabled=false ;;
+  auto/none)
+    [ "$RUN_HAS_NO_SECRETS" = true ] ||
+      fail "No OSS Index credentials: are the OSS Index secrets shared with this repository? Set oss-index to false to scan without it."
+    echo "::notice::GitHub gives this run no Actions secrets, so it scans without OSS Index."
+    oss_index_enabled=false ;;
+  true/none) fail "oss-index is true but no OSS Index credentials were given: are the OSS Index secrets shared with this repository?" ;;
+  false/both) fail "oss-index is false, so oss-index-username and oss-index-token must be empty" ;;
+esac
 
 report_directory="$(resolve_path "$OUTPUT_DIRECTORY")"
 args=(
@@ -56,7 +72,7 @@ args=(
 )
 suppression_files="$(resolve_paths "$SUPPRESSION_FILES")"
 if [ -n "$suppression_files" ]; then args+=("-DsuppressionFiles=$suppression_files"); fi
-if [ -n "$OSS_INDEX_USERNAME" ]; then
+if [ "$oss_index_enabled" = true ]; then
   args+=(-DossIndexAnalyzerEnabled=true "-DossIndexUsername=$OSS_INDEX_USERNAME" "-DossIndexPassword=$OSS_INDEX_TOKEN")
 else
   args+=(-DossIndexAnalyzerEnabled=false)

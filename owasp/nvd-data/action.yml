@@ -75,7 +75,8 @@ runs:
       env:
         DATA_DIRECTORY: ${{ inputs.data-directory }}
         UPDATE_OUTCOME: ${{ steps.update.outcome }}
-        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        PRIMARY_KEY: ${{ steps.restore.outputs.cache-primary-key }}
+        CACHE_MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
         BEFORE: ${{ steps.before.outputs.fingerprint }}
       run: bash "$GITHUB_ACTION_PATH/nvd-data.sh" decide
 
@@ -89,4 +90,4 @@ runs:
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.data-directory }}
-        key: ${{ steps.restore.outputs.cache-primary-key }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.decide.outputs.partial-key }}

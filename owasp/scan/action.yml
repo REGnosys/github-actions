@@ -30,11 +30,21 @@ inputs:
   fail-on-cvss:
     description: The CVSS score, 0 to 11, at or above which a finding fails the scan.
     default: '7'
+  oss-index:
+    description: >-
+      Whether the OSS Index analyzer runs; one credential without the other always stops the scan.
+      auto (the default): with both credentials below. Without them, only on a run GitHub gives no
+      Actions secrets: a pull_request from another repository, or a Dependabot pull_request or
+      push, which scan without OSS Index with a notice. Anywhere else no credentials stop the scan,
+      since the secrets are then not shared with the repository. (A private repository set to send
+      secrets to pull requests from forks still counts those as getting none.) true: always, so
+      both are needed. false: never, so neither may be given.
+    default: auto
   oss-index-username:
-    description: OSS Index username; with oss-index-token, the OSS Index analyzer runs.
+    description: OSS Index username, usually secrets.OSS_INDEX_USERNAME.
     default: ''
   oss-index-token:
-    description: OSS Index token; given with oss-index-username or not at all.
+    description: OSS Index token, usually secrets.OSS_INDEX_TOKEN.
     default: ''
   node-audit:
     description: true to run the npm audit analyzer over package-lock.json files.
@@ -67,6 +77,9 @@ runs:
         DATA_DIRECTORY: ${{ inputs.data-directory }}
         PLUGIN_VERSION: ${{ inputs.plugin-version }}
         FAIL_ON_CVSS: ${{ inputs.fail-on-cvss }}
+        OSS_INDEX: ${{ inputs.oss-index }}
+        # The runs GitHub gives no Actions secrets, as the oss-index description lists them.
+        RUN_HAS_NO_SECRETS: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || (github.actor == 'dependabot[bot]' && (github.event_name == 'pull_request' || github.event_name == 'push')) }}
         OSS_INDEX_USERNAME: ${{ inputs.oss-index-username }}
         OSS_INDEX_TOKEN: ${{ inputs.oss-index-token }}
         NODE_AUDIT: ${{ inputs.node-audit }}
