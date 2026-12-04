@@ -7,6 +7,8 @@ carrying its own. Today these are the CVE scan's building blocks.
 | --- | --- |
 | [`base-image-scan`](base-image-scan/action.yml) | Scans the image each Dockerfile's final stage is built FROM with Trivy, and fails on a HIGH or CRITICAL CVE that has a fixed version and is not in the allow-list. Uploads one report per image. |
 | [`slack-notify`](slack-notify/action.yml) | Posts a scan's result to Slack: passed, or failed with what failed. Fails when the webhook is empty. |
+| [`owasp/nvd-data`](owasp/nvd-data/action.yml) | Restores the NVD data OWASP dependency-check scans with, brings it up to date and saves it again. A failed update does not fail the step; its `update-outcome` output says so. |
+| [`owasp/scan`](owasp/scan/action.yml) | Runs one OWASP dependency-check scan with the shared flags, failing at the CVSS threshold, and uploads the report even when the scan fails. |
 
 ## Using them
 
@@ -48,6 +50,32 @@ own `RUN` instructions install are not scanned, and the action warns when there 
 that copies files from the repository cannot be built this way, and is reported as not scanned.
 Building needs a Docker daemon, so run that job on `ubuntu-latest`, not `ubuntu-slim`.
 
+For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes before the build and
+`owasp/scan` after it:
+
+```yaml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { java-version: '21', distribution: temurin }
+      - id: nvd
+        uses: REGnosys/github-actions/owasp/nvd-data@v1.2.0
+        with:
+          nvd-api-key: ${{ secrets.NVD_API_KEY }}
+      - id: build
+        run: mvn -B -ntp -DskipTests install
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: REGnosys/github-actions/owasp/scan@v1.2.0
+        with:
+          name: my-project
+          suppression-files: allow-list.xml
+          oss-index-username: ${{ secrets.OSS_INDEX_USERNAME }}
+          oss-index-token: ${{ secrets.OSS_INDEX_TOKEN }}
+```
+
+`steps.nvd.outputs.update-outcome` is `failure` when the update did not complete, so the scan ran
+on the data from an earlier run.
+
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,
 so it is looked at again.
@@ -56,11 +84,14 @@ so it is looked at again.
 
 Each change needs the tests in [`test.yml`](.github/workflows/test.yml) to pass: the scripts'
 own tests on Linux and macOS, `base-image-scan` run against an image with known CVEs, and
-`slack-notify` posting to a local stand-in webhook. Run the script tests locally with:
+`slack-notify` posting to a local stand-in webhook, and the `owasp` actions run with a stub Maven.
+Run the script tests locally with:
 
 ```sh
 sh base-image-scan/list-base-images.test.sh
 sh base-image-scan/scan-base-images.test.sh
+bash owasp/scan/run-scan.test.sh
+bash owasp/nvd-data/nvd-data.test.sh
 ```
 
 After a change merges, publish a new release with the next version tag.
