@@ -47,7 +47,8 @@ nvd() {
   output="$(cd "$ROOT" && env -i PATH="$PATH" HOME="$FAKE_HOME" GITHUB_WORKSPACE="$ROOT" \
     GITHUB_OUTPUT="$TMPROOT/github-output" MVN="$TMPROOT/mvn" TIMEOUT="$TMPROOT/timeout" \
     STUB_CALLS="$TMPROOT/calls" DATA_DIRECTORY=nvd NVD_API_KEY=test-key PLUGIN_VERSION= \
-    TIME_LIMIT=300m EXTRA_ARGS= "$@" bash "$SCRIPT" "$command" 2>&1)" || status=$?
+    TIME_LIMIT=300m EXTRA_ARGS= CACHE_MATCHED_KEY= PARTIAL_KEY=nvd-data-2026-12-04-partial \
+    "$@" bash "$SCRIPT" "$command" 2>&1)" || status=$?
   outputs="$(cat "$TMPROOT/github-output")"
   mvn_args="$(cat "$TMPROOT/calls.mvn" 2>/dev/null || true)"
   # shellcheck disable=SC2034 # read by the checks
@@ -92,6 +93,11 @@ nvd decide UPDATE_OUTCOME=failure CACHE_HIT= BEFORE="$first"
 expect "a failed update that changed the data is saved under a key of its own" '[ "$outputs" = "save=partial" ]'
 nvd decide UPDATE_OUTCOME=cancelled CACHE_HIT=true BEFORE="$first"
 expect "a cancelled update that changed the data is saved under a key of its own" '[ "$outputs" = "save=partial" ]'
+nvd decide UPDATE_OUTCOME=failure CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-03 BEFORE="$first"
+expect "a failed update that changed data restored from an earlier day is saved as today's partial" '[ "$outputs" = "save=partial" ]'
+nvd decide UPDATE_OUTCOME=failure CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-04-partial BEFORE="$first"
+expect "a failed update is not saved when today's partial key was what the restore found, and it says why" \
+  '[ "$outputs" = "save=none" ] && printf "%s" "$output" | grep -qF "already cached (nvd-data-2026-12-04-partial)"'
 nvd decide UPDATE_OUTCOME=failure CACHE_HIT= BEFORE="$second"
 expect "a failed update that changed nothing is not saved" '[ "$outputs" = "save=none" ]'
 nvd decide UPDATE_OUTCOME=skipped CACHE_HIT= BEFORE="$second"

@@ -10,8 +10,9 @@
 # variable of the same name in upper case. DATA_DIRECTORY, resolved as owasp/common.sh says, is
 # needed by every command. update also needs NVD_API_KEY, PLUGIN_VERSION (may be empty),
 # TIME_LIMIT and EXTRA_ARGS (may be empty); decide needs UPDATE_OUTCOME (the update step's
-# outcome), CACHE_HIT (the restore's cache-hit output, may be empty) and BEFORE (the fingerprint
-# from before the update). MVN (default mvn) and TIMEOUT (default timeout) can stand in for those
+# outcome), CACHE_HIT (the restore's cache-hit output, may be empty), CACHE_MATCHED_KEY (the key the
+# restore found, may be empty), PARTIAL_KEY (the key a partial update is saved under) and BEFORE
+# (the fingerprint from before the update). MVN (default mvn) and TIMEOUT (default timeout) can stand in for those
 # commands. fingerprint and decide write their answer to $GITHUB_OUTPUT when that is set.
 
 set -euo pipefail
@@ -57,18 +58,24 @@ case "${1:-}" in
     ;;
 
   decide)
-    : "${UPDATE_OUTCOME:?}" "${CACHE_HIT?}" "${BEFORE:?}"
+    : "${UPDATE_OUTCOME:?}" "${CACHE_HIT?}" "${CACHE_MATCHED_KEY?}" "${PARTIAL_KEY:?}" "${BEFORE:?}"
     after="$(fingerprint)"
     # A complete update goes under today's key, unless the restore already found that key, which
     # cannot be saved over. Anything else that changed the data (an update that failed, timed out
-    # or was cancelled part-way) is kept under a key of its own, so it neither takes today's key
-    # from a later complete update nor is lost. Data that did not change is not saved again.
+    # or was cancelled part-way) is kept under today's partial key, so it neither takes today's key
+    # from a later complete update nor is lost, and the cache holds at most one partial copy a day.
+    # That key cannot be saved over either: once a run has saved it, a later run that day which
+    # restored it and also stopped part-way keeps its progress only until the next complete update.
+    # Data that did not change is not saved again.
     if [ "$UPDATE_OUTCOME" = success ]; then
       if [ "$CACHE_HIT" = true ]; then save=none; else save=today; fi
-    elif [ "$after" != "$BEFORE" ]; then
-      save=partial
-    else
+    elif [ "$after" = "$BEFORE" ]; then
       save=none
+    elif [ "$CACHE_MATCHED_KEY" = "$PARTIAL_KEY" ]; then
+      echo "::notice::Today's partial NVD data is already cached ($PARTIAL_KEY), so this run's progress is not saved."
+      save=none
+    else
+      save=partial
     fi
     output save "$save"
     ;;

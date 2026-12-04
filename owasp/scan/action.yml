@@ -30,11 +30,16 @@ inputs:
   fail-on-cvss:
     description: The CVSS score, 0 to 11, at or above which a finding fails the scan.
     default: '7'
+  oss-index:
+    description: >-
+      true (the default) to run the OSS Index analyzer, which then needs both credentials below:
+      an empty one stops the scan, rather than scanning without it. false to scan without it.
+    default: 'true'
   oss-index-username:
-    description: OSS Index username; with oss-index-token, the OSS Index analyzer runs.
+    description: OSS Index username, usually secrets.OSS_INDEX_USERNAME; empty when oss-index is false.
     default: ''
   oss-index-token:
-    description: OSS Index token; given with oss-index-username or not at all.
+    description: OSS Index token, usually secrets.OSS_INDEX_TOKEN; empty when oss-index is false.
     default: ''
   node-audit:
     description: true to run the npm audit analyzer over package-lock.json files.
@@ -67,6 +72,7 @@ runs:
         DATA_DIRECTORY: ${{ inputs.data-directory }}
         PLUGIN_VERSION: ${{ inputs.plugin-version }}
         FAIL_ON_CVSS: ${{ inputs.fail-on-cvss }}
+        OSS_INDEX: ${{ inputs.oss-index }}
         OSS_INDEX_USERNAME: ${{ inputs.oss-index-username }}
         OSS_INDEX_TOKEN: ${{ inputs.oss-index-token }}
         NODE_AUDIT: ${{ inputs.node-audit }}
