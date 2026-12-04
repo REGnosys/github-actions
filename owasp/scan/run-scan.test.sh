@@ -30,12 +30,21 @@ chmod +x "$STUB"
 ROOT="$TMPROOT/repo"
 mkdir -p "$ROOT/sub"
 
-# scan [VAR=value]... - runs the script with NAME=demo and the given variables; sets $status,
-# $output (its log) and $args (Maven's arguments, one per line)
+# The version owasp/scan uses when its plugin-version input is empty; read by the checks.
+# shellcheck disable=SC2034
+VERSION="$(cat "$(dirname "$SCRIPT")/../dependency-check-version")"
+
+# scan [VAR=value]... - runs the script as owasp/scan's action.yml does with its default inputs,
+# and NAME=demo, overridden by the variables given; sets $status, $output (its log) and $args
+# (Maven's arguments, one per line)
 scan() {
   : >"$TMPROOT/calls"; rm -f "$TMPROOT/calls.pwd"
   status=0
-  output="$(cd "$ROOT" && env GITHUB_WORKSPACE="$ROOT" MVN="$STUB" STUB_CALLS="$TMPROOT/calls" NAME=demo "$@" bash "$SCRIPT" 2>&1)" || status=$?
+  output="$(cd "$ROOT" && env GITHUB_WORKSPACE="$ROOT" MVN="$STUB" STUB_CALLS="$TMPROOT/calls" \
+    NAME=demo GOAL=aggregate WORKING_DIRECTORY=. SUPPRESSION_FILES= OUTPUT_DIRECTORY=reports \
+    DATA_DIRECTORY=.dependency-check-data PLUGIN_VERSION= FAIL_ON_CVSS=7 OSS_INDEX_USERNAME= \
+    OSS_INDEX_TOKEN= NODE_AUDIT=false SCAN_DIRECTORY= EXTRA_ARGS= UPLOAD=true \
+    "$@" bash "$SCRIPT" 2>&1)" || status=$?
   args="$(cat "$TMPROOT/calls")"
 }
 # expect <name> <condition>
@@ -48,8 +57,8 @@ arg() { printf '%s\n' "$args" | grep -qxF -- "$1"; }
 no_arg() { ! printf '%s\n' "$args" | grep -q -- "$1"; }
 
 scan
-expect "by default: aggregate, the shared flags, paths from the repository root, OSS Index off" \
-  '[ $status -eq 0 ] && arg "org.owasp:dependency-check-maven:12.2.2:aggregate" && arg "-Dname=demo" && arg "-DdataDirectory=$ROOT/.dependency-check-data" && arg "-Dodc.outputDirectory=$ROOT/reports" && arg "-DautoUpdate=false" && arg "-Dformats=HTML" && arg "-DfailBuildOnCVSS=7" && arg "-DnodeAuditAnalyzerEnabled=false" && arg "-DossIndexAnalyzerEnabled=false" && no_arg "suppressionFiles" && no_arg "scanDirectory"'
+expect "with the default inputs: the version in dependency-check-version, aggregate, the shared flags, paths from the repository root, OSS Index off" \
+  '[ $status -eq 0 ] && arg "org.owasp:dependency-check-maven:$VERSION:aggregate" && arg "-Dname=demo" && arg "-DdataDirectory=$ROOT/.dependency-check-data" && arg "-Dodc.outputDirectory=$ROOT/reports" && arg "-DautoUpdate=false" && arg "-Dformats=HTML" && arg "-DfailBuildOnCVSS=7" && arg "-DnodeAuditAnalyzerEnabled=false" && arg "-DossIndexAnalyzerEnabled=false" && no_arg "suppressionFiles" && no_arg "scanDirectory"'
 
 scan GOAL=check PLUGIN_VERSION=12.3.0 FAIL_ON_CVSS=9.5 WORKING_DIRECTORY=sub
 expect "goal, plugin version, threshold and working directory are applied" \
@@ -82,9 +91,18 @@ scan OSS_INDEX_USERNAME=user
 expect "one OSS Index credential without the other stops it, rather than scanning without OSS Index" \
   '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "go together" && [ -z "$args" ]'
 
+scan OSS_INDEX_TOKEN=s3cret
+expect "a token without a username stops it too" '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "go together" && [ -z "$args" ]'
+
+scan UPLOAD=yes
+expect "an upload other than true or false stops it" '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "upload must be true or false" && [ -z "$args" ]'
+
+scan NAME=
+expect "an empty NAME stops it" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF "NAME" && [ -z "$args" ]'
+
 status=0
-output="$(cd "$ROOT" && env -u NAME GITHUB_WORKSPACE="$ROOT" MVN="$STUB" STUB_CALLS="$TMPROOT/calls" bash "$SCRIPT" 2>&1)" || status=$?
-expect "no NAME stops it" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF "NAME"'
+output="$(cd "$ROOT" && env GITHUB_WORKSPACE="$ROOT" MVN="$STUB" STUB_CALLS="$TMPROOT/calls" NAME=demo bash "$SCRIPT" 2>&1)" || status=$?
+expect "an input the action passes but the caller left unset stops it, rather than taking a default" '[ $status -ne 0 ]'
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

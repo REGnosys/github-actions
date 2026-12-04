@@ -32,20 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Put a stub Maven on the PATH
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          cat > "$RUNNER_TEMP/bin/mvn" <<'STUB'
-          #!/bin/sh
-          for a in "$@"; do
-            case "$a" in -Dodc.outputDirectory=*) out="${a#-Dodc.outputDirectory=}" ;; esac
-          done
-          mkdir -p "$out"
-          printf '%s\n' "$@" > "$out/args.txt"
-          echo '<html>finding</html>' > "$out/dependency-check-report.html"
-          exit 1
-          STUB
-          chmod +x "$RUNNER_TEMP/bin/mvn"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        run: echo "$GITHUB_WORKSPACE/test-fixtures/maven-finding" >> "$GITHUB_PATH"
       - id: scan
         uses: ./owasp/scan
         continue-on-error: true
@@ -58,7 +45,7 @@ jobs:
           STEP_OUTCOME: ${{ steps.scan.outcome }}
         run: |
           test "$STEP_OUTCOME" = failure || { echo "::error::expected the scan to fail, got $STEP_OUTCOME"; exit 1; }
-          grep -qx "org.owasp:dependency-check-maven:12.2.2:aggregate" reports/args.txt
+          grep -qx "org.owasp:dependency-check-maven:$(cat owasp/dependency-check-version):aggregate" reports/args.txt
           grep -qx -- "-DsuppressionFiles=$GITHUB_WORKSPACE/allow-list.xml" reports/args.txt
           grep -qx -- "-DnodeAuditAnalyzerEnabled=true" reports/args.txt
 
@@ -79,14 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Put a stub Maven on the PATH
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          cat > "$RUNNER_TEMP/bin/mvn" <<'STUB'
-          #!/bin/sh
-          echo "mvn $*" >> "$RUNNER_TEMP/mvn-calls"
-          STUB
-          chmod +x "$RUNNER_TEMP/bin/mvn"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        run: echo "$GITHUB_WORKSPACE/test-fixtures/maven-recorder" >> "$GITHUB_PATH"
       - id: updated
         uses: ./owasp/nvd-data
         with:
@@ -103,7 +83,7 @@ jobs:
         run: |
           test "$UPDATED" = success || { echo "::error::expected success, got '$UPDATED'"; exit 1; }
           test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
-          grep -q "dependency-check-maven:12.2.2:update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"
+          grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"
           test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 1
 
   # Runs the action as a caller would, on an image with fixable CVEs: the scan must fail with the

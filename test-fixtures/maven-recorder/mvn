@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for Maven in the owasp-nvd-data test in test.yml: it records each call in
+# $RUNNER_TEMP/mvn-calls and succeeds, as an update does.
+echo "mvn $*" >>"$RUNNER_TEMP/mvn-calls"

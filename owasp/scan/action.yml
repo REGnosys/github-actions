@@ -23,8 +23,8 @@ inputs:
     description: The NVD data, from the repository root; the same as owasp/nvd-data's.
     default: .dependency-check-data
   plugin-version:
-    description: dependency-check-maven version.
-    default: 12.2.2
+    description: dependency-check-maven version; empty for the one in owasp/dependency-check-version, which owasp/nvd-data uses too.
+    default: ''
   fail-on-cvss:
     description: The CVSS score, 0 to 11, at or above which a finding fails the scan.
     default: '7'
@@ -52,12 +52,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - shell: bash
-      env:
-        UPLOAD: ${{ inputs.upload }}
-      run: |
-        case "$UPLOAD" in true | false) ;; *) echo "::error::upload must be true or false, not '$UPLOAD'"; exit 2 ;; esac
-
     - id: scan
       shell: bash
       env:
@@ -74,6 +68,7 @@ runs:
         NODE_AUDIT: ${{ inputs.node-audit }}
         SCAN_DIRECTORY: ${{ inputs.scan-directory }}
         EXTRA_ARGS: ${{ inputs.extra-args }}
+        UPLOAD: ${{ inputs.upload }}
       run: bash "$GITHUB_ACTION_PATH/run-scan.sh"
 
     # always(), so a scan that fails on a finding still uploads the report that says which.

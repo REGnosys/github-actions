@@ -7,19 +7,23 @@
 # (owasp/nvd-data does that), the caller's suppression files, and OSS Index when credentials are
 # given. Exits with Maven's status, so a finding at or above the threshold fails the step.
 #
-# Environment (paths are from the repository root, $GITHUB_WORKSPACE, unless absolute):
-#   NAME (required)          the report's project name
-#   GOAL                     aggregate (default) or check
-#   WORKING_DIRECTORY        where Maven runs (default .)
-#   SUPPRESSION_FILES        comma-separated suppression files (default none)
-#   OUTPUT_DIRECTORY         where the report goes (default reports)
-#   DATA_DIRECTORY           the NVD data (default .dependency-check-data)
-#   PLUGIN_VERSION           dependency-check-maven version (default 12.2.2)
-#   FAIL_ON_CVSS             CVSS score that fails the scan, 0 to 11 (default 7)
+# Environment, one variable per input of owasp/scan's action.yml, which holds the defaults; paths
+# are from the repository root, $GITHUB_WORKSPACE, unless absolute. Each must be set, and those
+# not marked "may be empty" must hold a value:
+#   NAME                     the project name the report shows
+#   GOAL                     aggregate or check
+#   WORKING_DIRECTORY        where Maven runs
+#   SUPPRESSION_FILES        comma-separated suppression files; may be empty
+#   OUTPUT_DIRECTORY         where the report goes
+#   DATA_DIRECTORY           the NVD data
+#   PLUGIN_VERSION           dependency-check-maven version; may be empty, for the version in
+#                            owasp/dependency-check-version
+#   FAIL_ON_CVSS             CVSS score that fails the scan, 0 to 11
 #   OSS_INDEX_USERNAME, OSS_INDEX_TOKEN   both or neither; with both, the OSS Index analyzer runs
-#   NODE_AUDIT               true or false (default false): the npm audit analyzer
-#   SCAN_DIRECTORY           comma-separated extra folders to scan, such as non-Maven npm projects
-#   EXTRA_ARGS               further Maven arguments, split on spaces
+#   NODE_AUDIT               true or false: the npm audit analyzer
+#   SCAN_DIRECTORY           comma-separated extra folders to scan; may be empty
+#   EXTRA_ARGS               further Maven arguments, split on spaces; may be empty
+#   UPLOAD                   true or false: whether the action uploads the report (checked here)
 #   MVN                      the Maven command (default mvn)
 #
 # A value it cannot use (an unknown goal, a boolean other than true or false, a threshold that is
@@ -30,28 +34,20 @@ set -euo pipefail
 
 fail() { echo "::error::$1" >&2; exit 2; }
 
-: "${NAME:?set NAME to the project name the report shows}"
-GOAL="${GOAL:-aggregate}"
-WORKING_DIRECTORY="${WORKING_DIRECTORY:-.}"
-SUPPRESSION_FILES="${SUPPRESSION_FILES:-}"
-OUTPUT_DIRECTORY="${OUTPUT_DIRECTORY:-reports}"
-DATA_DIRECTORY="${DATA_DIRECTORY:-.dependency-check-data}"
-PLUGIN_VERSION="${PLUGIN_VERSION:-12.2.2}"
-FAIL_ON_CVSS="${FAIL_ON_CVSS:-7}"
-OSS_INDEX_USERNAME="${OSS_INDEX_USERNAME:-}"
-OSS_INDEX_TOKEN="${OSS_INDEX_TOKEN:-}"
-NODE_AUDIT="${NODE_AUDIT:-false}"
-SCAN_DIRECTORY="${SCAN_DIRECTORY:-}"
-EXTRA_ARGS="${EXTRA_ARGS:-}"
+: "${NAME:?set NAME to the project name the report shows}" "${GOAL:?}" "${WORKING_DIRECTORY:?}"
+: "${OUTPUT_DIRECTORY:?}" "${DATA_DIRECTORY:?}" "${FAIL_ON_CVSS:?}" "${NODE_AUDIT:?}" "${UPLOAD:?}"
+: "${SUPPRESSION_FILES?}" "${PLUGIN_VERSION?}" "${OSS_INDEX_USERNAME?}" "${OSS_INDEX_TOKEN?}"
+: "${SCAN_DIRECTORY?}" "${EXTRA_ARGS?}"
+if [ -z "$PLUGIN_VERSION" ]; then PLUGIN_VERSION="$(cat "$(dirname "$0")/../dependency-check-version")"; fi
 MVN="${MVN:-mvn}"
 ROOT="${GITHUB_WORKSPACE:-$PWD}"
 
 case "$GOAL" in aggregate | check) ;; *) fail "goal must be aggregate or check, not '$GOAL'" ;; esac
 case "$NODE_AUDIT" in true | false) ;; *) fail "node-audit must be true or false, not '$NODE_AUDIT'" ;; esac
+case "$UPLOAD" in true | false) ;; *) fail "upload must be true or false, not '$UPLOAD'" ;; esac
 [[ "$FAIL_ON_CVSS" =~ ^([0-9]|10|11)(\.[0-9]+)?$ ]] || fail "fail-on-cvss must be a CVSS score from 0 to 11, not '$FAIL_ON_CVSS'"
-if { [ -n "$OSS_INDEX_USERNAME" ] && [ -z "$OSS_INDEX_TOKEN" ]; } || { [ -z "$OSS_INDEX_USERNAME" ] && [ -n "$OSS_INDEX_TOKEN" ]; }; then
+[ -z "$OSS_INDEX_USERNAME$OSS_INDEX_TOKEN" ] || { [ -n "$OSS_INDEX_USERNAME" ] && [ -n "$OSS_INDEX_TOKEN" ]; } ||
   fail "oss-index-username and oss-index-token go together: one was given without the other"
-fi
 
 # absolute <path> - the path from the repository root, unless it is absolute already
 absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$ROOT" "$1" ;; esac; }

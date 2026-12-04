@@ -9,12 +9,12 @@ inputs:
     required: true
   data-directory:
     description: >-
-      Where the NVD data lives, from the repository root. It is also the cache's path, so changing
-      it starts a fresh cache.
+      Where the NVD data lives, from the repository root unless absolute; the same as owasp/scan's.
+      It is also the cache's path, so changing it starts a fresh cache.
     default: .dependency-check-data
   plugin-version:
-    description: dependency-check-maven version.
-    default: 12.2.2
+    description: dependency-check-maven version; empty for the one in owasp/dependency-check-version, which owasp/scan uses too.
+    default: ''
   time-limit:
     description: >-
       How long the update may run, as `timeout` reads it. The default leaves room under the
@@ -33,7 +33,8 @@ runs:
 
     # Restore and save apart: the scan after this is expected to fail on a finding, and the
     # combined actions/cache would then skip the save.
-    - uses: actions/cache/restore@v6
+    - id: restore
+      uses: actions/cache/restore@v6
       with:
         path: ${{ inputs.data-directory }}
         key: nvd-data-${{ steps.date.outputs.date }}
@@ -49,7 +50,7 @@ runs:
       working-directory: ${{ runner.temp }}
       env:
         NVD_API_KEY: ${{ inputs.nvd-api-key }}
-        DATA_DIRECTORY: ${{ github.workspace }}/${{ inputs.data-directory }}
+        DATA_DIRECTORY: ${{ inputs.data-directory }}
         PLUGIN_VERSION: ${{ inputs.plugin-version }}
         TIME_LIMIT: ${{ inputs.time-limit }}
       run: |
@@ -57,6 +58,8 @@ runs:
           echo "::error::nvd-api-key is empty: is the NVD_API_KEY secret shared with this repository?"
           exit 1
         fi
+        case "$DATA_DIRECTORY" in /*) ;; *) DATA_DIRECTORY="$GITHUB_WORKSPACE/$DATA_DIRECTORY" ;; esac
+        if [ -z "$PLUGIN_VERSION" ]; then PLUGIN_VERSION="$(cat "$GITHUB_ACTION_PATH/../dependency-check-version")"; fi
         timeout "$TIME_LIMIT" mvn -B "org.owasp:dependency-check-maven:$PLUGIN_VERSION:update-only" \
           -DdataDirectory="$DATA_DIRECTORY" \
           -DnvdApiKeyEnvironmentVariable=NVD_API_KEY \
@@ -64,9 +67,11 @@ runs:
           -DnvdMaxRetryCount=30 \
           -DnvdApiResultsPerPage=1000
 
-    # always(): data from an update that failed or timed out part-way is still worth keeping.
-    - if: always()
+    # always(): data from an update that failed or timed out part-way is still worth keeping. Not
+    # when the restore found today's key, which cannot be saved over, and not when the update
+    # never ran (no key), so today's key stays free for a run that does update.
+    - if: always() && steps.restore.outputs.cache-hit != 'true' && inputs.nvd-api-key != ''
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.data-directory }}
-        key: nvd-data-${{ steps.date.outputs.date }}
+        key: ${{ steps.restore.outputs.cache-primary-key }}

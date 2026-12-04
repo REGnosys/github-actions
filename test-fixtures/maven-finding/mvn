@@ -1,0 +1,10 @@
+#!/bin/sh
+# A stand-in for Maven in the owasp-scan test in test.yml: it records its arguments and writes a
+# report in the directory odc.outputDirectory names, then fails, as a scan with a finding does.
+for a in "$@"; do
+  case "$a" in -Dodc.outputDirectory=*) out="${a#-Dodc.outputDirectory=}" ;; esac
+done
+mkdir -p "$out"
+printf '%s\n' "$@" >"$out/args.txt"
+echo '<html>finding</html>' >"$out/dependency-check-report.html"
+exit 1
