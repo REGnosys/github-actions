@@ -7,6 +7,8 @@ updates:
       - "/"
       - "/base-image-scan"
       - "/slack-notify"
+      - "/owasp/nvd-data"
+      - "/owasp/scan"
     schedule:
       interval: monthly
     pull-request-branch-name:

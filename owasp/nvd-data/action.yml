@@ -1,0 +1,72 @@
+name: OWASP dependency-check NVD data
+description: >-
+  Restores the NVD data dependency-check scans with from the cache, brings it up to date, and saves
+  it again, so each run resumes the download instead of starting over. A failed or timed-out update
+  does not fail the step: the scan then uses the data restored, and update-outcome says so.
+inputs:
+  nvd-api-key:
+    description: NVD API key, usually secrets.NVD_API_KEY. An empty one counts as a failed update.
+    required: true
+  data-directory:
+    description: >-
+      Where the NVD data lives, from the repository root. It is also the cache's path, so changing
+      it starts a fresh cache.
+    default: .dependency-check-data
+  plugin-version:
+    description: dependency-check-maven version.
+    default: 12.2.2
+  time-limit:
+    description: >-
+      How long the update may run, as `timeout` reads it. The default leaves room under the
+      360-minute job limit of a GitHub-hosted runner.
+    default: 300m
+outputs:
+  update-outcome:
+    description: success, or failure when the update failed or ran out of time.
+    value: ${{ steps.update.outcome }}
+runs:
+  using: composite
+  steps:
+    - id: date
+      shell: bash
+      run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+    # Restore and save apart: the scan after this is expected to fail on a finding, and the
+    # combined actions/cache would then skip the save.
+    - uses: actions/cache/restore@v6
+      with:
+        path: ${{ inputs.data-directory }}
+        key: nvd-data-${{ steps.date.outputs.date }}
+        restore-keys: nvd-data-
+
+    # A partial download does not advance dependency-check's checkpoint, so an update that times
+    # out asks for the same delta next time (dependency-check#7180); a long limit lets it finish
+    # eventually. Runs outside the checkout, so Maven loads no project and a pom that fails to
+    # resolve cannot fail the update.
+    - id: update
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        NVD_API_KEY: ${{ inputs.nvd-api-key }}
+        DATA_DIRECTORY: ${{ github.workspace }}/${{ inputs.data-directory }}
+        PLUGIN_VERSION: ${{ inputs.plugin-version }}
+        TIME_LIMIT: ${{ inputs.time-limit }}
+      run: |
+        if [ -z "$NVD_API_KEY" ]; then
+          echo "::error::nvd-api-key is empty: is the NVD_API_KEY secret shared with this repository?"
+          exit 1
+        fi
+        timeout "$TIME_LIMIT" mvn -B "org.owasp:dependency-check-maven:$PLUGIN_VERSION:update-only" \
+          -DdataDirectory="$DATA_DIRECTORY" \
+          -DnvdApiKeyEnvironmentVariable=NVD_API_KEY \
+          -DnvdApiDelay=6000 \
+          -DnvdMaxRetryCount=30 \
+          -DnvdApiResultsPerPage=1000
+
+    # always(): data from an update that failed or timed out part-way is still worth keeping.
+    - if: always()
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ inputs.data-directory }}
+        key: nvd-data-${{ steps.date.outputs.date }}
