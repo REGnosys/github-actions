@@ -23,6 +23,7 @@ jobs:
           sh base-image-scan/list-base-images.test.sh
           sh base-image-scan/scan-base-images.test.sh
           bash owasp/scan/run-scan.test.sh
+          bash owasp/nvd-data/nvd-data.test.sh
 
   # Runs owasp/scan as a caller would, with a stub Maven that writes a report and fails as a scan
   # with a finding does: the step must fail, and the report must still upload (checked by the

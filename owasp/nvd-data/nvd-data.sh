@@ -1,0 +1,80 @@
+#!/bin/bash
+#
+# nvd-data.sh - the steps of the owasp/nvd-data action between restoring and saving the cache.
+#
+#   nvd-data.sh fingerprint   prints a checksum of the NVD data directory's files, or "empty"
+#   nvd-data.sh update        brings the NVD data up to date with dependency-check-maven update-only
+#   nvd-data.sh decide        says which save, if any, the data now needs: today, partial or none
+#
+# What each input means is in owasp/nvd-data's action.yml, which passes it as an environment
+# variable of the same name in upper case. DATA_DIRECTORY, resolved as owasp/common.sh says, is
+# needed by every command. update also needs NVD_API_KEY, PLUGIN_VERSION (may be empty),
+# TIME_LIMIT and EXTRA_ARGS (may be empty); decide needs UPDATE_OUTCOME (the update step's
+# outcome), CACHE_HIT (the restore's cache-hit output, may be empty) and BEFORE (the fingerprint
+# from before the update). MVN (default mvn) and TIMEOUT (default timeout) can stand in for those
+# commands. fingerprint and decide write their answer to $GITHUB_OUTPUT when that is set.
+
+set -euo pipefail
+
+# shellcheck source-path=SCRIPTDIR source=../common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
+
+: "${DATA_DIRECTORY:?}"
+data="$(resolve_path "$DATA_DIRECTORY")"
+
+output() { if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >>"$GITHUB_OUTPUT"; fi; echo "$1=$2"; }
+
+# The checksum of every file's content, so a database file rewritten in the same second, or to the
+# same size, still changes it.
+fingerprint() {
+  if [ ! -d "$data" ] || [ -z "$(ls -A "$data")" ]; then echo empty; return; fi
+  (cd "$data" && find . -type f -exec cksum {} + | sort) | cksum | cut -d' ' -f1
+}
+
+case "${1:-}" in
+  fingerprint)
+    output fingerprint "$(fingerprint)"
+    ;;
+
+  update)
+    : "${NVD_API_KEY?}" "${PLUGIN_VERSION?}" "${TIME_LIMIT:?}" "${EXTRA_ARGS?}"
+    if [ -z "$NVD_API_KEY" ]; then
+      echo "::error::nvd-api-key is empty: is the NVD_API_KEY secret shared with this repository?"
+      exit 1
+    fi
+    args=(
+      -B "org.owasp:dependency-check-maven:$(plugin_version "$PLUGIN_VERSION"):update-only"
+      "-DdataDirectory=$data"
+      -DnvdApiKeyEnvironmentVariable=NVD_API_KEY
+      -DnvdApiDelay=6000
+      -DnvdMaxRetryCount=30
+      -DnvdApiResultsPerPage=1000
+    )
+    while IFS= read -r word; do args+=("$word"); done < <(split_words "$EXTRA_ARGS")
+    # --kill-after: a Maven that does not stop on SIGTERM (a shutdown hook stuck closing the
+    # database) is killed two minutes later, so the limit holds and the steps after this still run.
+    exec "${TIMEOUT:-timeout}" --kill-after=2m "$TIME_LIMIT" "${MVN:-mvn}" "${args[@]}"
+    ;;
+
+  decide)
+    : "${UPDATE_OUTCOME:?}" "${CACHE_HIT?}" "${BEFORE:?}"
+    after="$(fingerprint)"
+    # A complete update goes under today's key, unless the restore already found that key, which
+    # cannot be saved over. Anything else that changed the data (an update that failed, timed out
+    # or was cancelled part-way) is kept under a key of its own, so it neither takes today's key
+    # from a later complete update nor is lost. Data that did not change is not saved again.
+    if [ "$UPDATE_OUTCOME" = success ]; then
+      if [ "$CACHE_HIT" = true ]; then save=none; else save=today; fi
+    elif [ "$after" != "$BEFORE" ]; then
+      save=partial
+    else
+      save=none
+    fi
+    output save "$save"
+    ;;
+
+  *)
+    echo "usage: nvd-data.sh fingerprint | update | decide" >&2
+    exit 2
+    ;;
+esac

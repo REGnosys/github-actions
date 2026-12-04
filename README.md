@@ -91,6 +91,7 @@ Run the script tests locally with:
 sh base-image-scan/list-base-images.test.sh
 sh base-image-scan/scan-base-images.test.sh
 bash owasp/scan/run-scan.test.sh
+bash owasp/nvd-data/nvd-data.test.sh
 ```
 
 After a change merges, publish a new release with the next version tag.

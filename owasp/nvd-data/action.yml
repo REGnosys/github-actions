@@ -9,8 +9,8 @@ inputs:
     required: true
   data-directory:
     description: >-
-      Where the NVD data lives, from the repository root unless absolute; the same as owasp/scan's.
-      It is also the cache's path, so changing it starts a fresh cache.
+      Where the NVD data lives: absolute, ~ for the home directory, or from the repository root;
+      the same as owasp/scan's. It is also the cache's path, so changing it starts a fresh cache.
     default: .dependency-check-data
   plugin-version:
     description: dependency-check-maven version; empty for the one in owasp/dependency-check-version, which owasp/scan uses too.
@@ -18,8 +18,12 @@ inputs:
   time-limit:
     description: >-
       How long the update may run, as `timeout` reads it. The default leaves room under the
-      360-minute job limit of a GitHub-hosted runner.
+      360-minute job limit of ubuntu-latest; the update needs a runner like it, since ubuntu-slim
+      stops a job at 15 minutes, too soon for a first download.
     default: 300m
+  extra-args:
+    description: Further Maven arguments for the update, such as -s settings.xml or proxy settings, split on spaces and newlines.
+    default: ''
 outputs:
   update-outcome:
     description: success, or failure when the update failed or ran out of time.
@@ -32,13 +36,20 @@ runs:
       run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
     # Restore and save apart: the scan after this is expected to fail on a finding, and the
-    # combined actions/cache would then skip the save.
+    # combined actions/cache would then skip the save. The prefix finds the newest data, a partial
+    # update's included.
     - id: restore
       uses: actions/cache/restore@v6
       with:
         path: ${{ inputs.data-directory }}
         key: nvd-data-${{ steps.date.outputs.date }}
         restore-keys: nvd-data-
+
+    - id: before
+      shell: bash
+      env:
+        DATA_DIRECTORY: ${{ inputs.data-directory }}
+      run: bash "$GITHUB_ACTION_PATH/nvd-data.sh" fingerprint
 
     # A partial download does not advance dependency-check's checkpoint, so an update that times
     # out asks for the same delta next time (dependency-check#7180); a long limit lets it finish
@@ -49,37 +60,32 @@ runs:
       shell: bash
       working-directory: ${{ runner.temp }}
       env:
-        NVD_API_KEY: ${{ inputs.nvd-api-key }}
         DATA_DIRECTORY: ${{ inputs.data-directory }}
+        NVD_API_KEY: ${{ inputs.nvd-api-key }}
         PLUGIN_VERSION: ${{ inputs.plugin-version }}
         TIME_LIMIT: ${{ inputs.time-limit }}
-      run: |
-        if [ -z "$NVD_API_KEY" ]; then
-          echo "::error::nvd-api-key is empty: is the NVD_API_KEY secret shared with this repository?"
-          exit 1
-        fi
-        case "$DATA_DIRECTORY" in /*) ;; *) DATA_DIRECTORY="$GITHUB_WORKSPACE/$DATA_DIRECTORY" ;; esac
-        if [ -z "$PLUGIN_VERSION" ]; then PLUGIN_VERSION="$(cat "$GITHUB_ACTION_PATH/../dependency-check-version")"; fi
-        timeout "$TIME_LIMIT" mvn -B "org.owasp:dependency-check-maven:$PLUGIN_VERSION:update-only" \
-          -DdataDirectory="$DATA_DIRECTORY" \
-          -DnvdApiKeyEnvironmentVariable=NVD_API_KEY \
-          -DnvdApiDelay=6000 \
-          -DnvdMaxRetryCount=30 \
-          -DnvdApiResultsPerPage=1000
+        EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: bash "$GITHUB_ACTION_PATH/nvd-data.sh" update
 
-    # A complete update is saved under today's key, unless the restore already found that key,
-    # which cannot be saved over.
-    - if: always() && steps.update.outcome == 'success' && steps.restore.outputs.cache-hit != 'true'
+    # always(): an update that failed, timed out or was cancelled may still have downloaded data
+    # worth keeping.
+    - id: decide
+      if: always()
+      shell: bash
+      env:
+        DATA_DIRECTORY: ${{ inputs.data-directory }}
+        UPDATE_OUTCOME: ${{ steps.update.outcome }}
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        BEFORE: ${{ steps.before.outputs.fingerprint }}
+      run: bash "$GITHUB_ACTION_PATH/nvd-data.sh" decide
+
+    - if: always() && steps.decide.outputs.save == 'today'
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.data-directory }}
         key: ${{ steps.restore.outputs.cache-primary-key }}
 
-    # An update that failed or timed out part-way is still worth keeping, but under a key of its
-    # own: under today's key it would keep a later run that day from saving a complete update.
-    # The restore's prefix matches it, newest first, so the next run resumes from it. Not when the
-    # update never ran (no key), since the data is then just what was restored.
-    - if: always() && steps.update.outcome == 'failure' && inputs.nvd-api-key != ''
+    - if: always() && steps.decide.outputs.save == 'partial'
       uses: actions/cache/save@v6
       with:
         path: ${{ inputs.data-directory }}

@@ -8,19 +8,21 @@ inputs:
     description: The project name the report shows.
     required: true
   goal:
-    description: aggregate (a Maven reactor, the default) or check (one project, or a scan-directory).
+    description: aggregate (a Maven reactor, the default) or check (one project, or scan-directories).
     default: aggregate
   working-directory:
-    description: Where Maven runs, from the repository root.
+    description: Where Maven runs. Paths here and below are absolute, ~ for the home directory, or from the repository root.
     default: .
   suppression-files:
-    description: Comma-separated dependency-check suppression files, from the repository root.
+    description: dependency-check suppression files, separated by commas or newlines.
     default: ''
   output-directory:
-    description: Where the report goes, from the repository root.
+    description: >-
+      Where the report goes. A report already there is removed first. Give each owasp/scan step in
+      a job its own, so a scan that stops early cannot upload another's report.
     default: reports
   data-directory:
-    description: The NVD data, from the repository root; the same as owasp/nvd-data's.
+    description: The NVD data; the same as owasp/nvd-data's.
     default: .dependency-check-data
   plugin-version:
     description: dependency-check-maven version; empty for the one in owasp/dependency-check-version, which owasp/nvd-data uses too.
@@ -37,11 +39,11 @@ inputs:
   node-audit:
     description: true to run the npm audit analyzer over package-lock.json files.
     default: 'false'
-  scan-directory:
-    description: Comma-separated extra folders to scan, from the repository root, such as npm projects that are not Maven modules.
+  scan-directories:
+    description: Extra folders to scan, separated by commas or newlines, such as npm projects that are not Maven modules.
     default: ''
   extra-args:
-    description: Further Maven arguments, split on spaces, such as -P regnosys or -s settings.xml.
+    description: Further Maven arguments, split on spaces and newlines, such as -P regnosys or -s settings.xml (read from working-directory).
     default: ''
   upload:
     description: true to upload output-directory as an artifact, even when the scan fails.
@@ -68,14 +70,16 @@ runs:
         OSS_INDEX_USERNAME: ${{ inputs.oss-index-username }}
         OSS_INDEX_TOKEN: ${{ inputs.oss-index-token }}
         NODE_AUDIT: ${{ inputs.node-audit }}
-        SCAN_DIRECTORY: ${{ inputs.scan-directory }}
+        SCAN_DIRECTORIES: ${{ inputs.scan-directories }}
         EXTRA_ARGS: ${{ inputs.extra-args }}
         UPLOAD: ${{ inputs.upload }}
       run: bash "$GITHUB_ACTION_PATH/run-scan.sh"
 
-    # always(), so a scan that fails on a finding still uploads the report that says which.
+    # always(), so a scan that fails on a finding still uploads the report that says which. The
+    # path is the one run-scan.sh resolved and wrote to, or the input as given when it stopped
+    # before resolving it.
     - if: always() && inputs.upload == 'true'
       uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.report-name }}
-        path: ${{ inputs.output-directory }}
+        path: ${{ steps.scan.outputs.report-directory || inputs.output-directory }}
