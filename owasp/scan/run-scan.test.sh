@@ -40,7 +40,7 @@ VERSION="$(cat "$(dirname "$SCRIPT")/../dependency-check-version")"
 DEFAULTS=(NAME=demo GOAL=aggregate WORKING_DIRECTORY=. SUPPRESSION_FILES= OUTPUT_DIRECTORY=reports
   DATA_DIRECTORY=.dependency-check-data PLUGIN_VERSION= FAIL_ON_CVSS=7 OSS_INDEX=false
   OSS_INDEX_USERNAME= OSS_INDEX_TOKEN= NODE_AUDIT=false SCAN_DIRECTORIES= EXTRA_ARGS= UPLOAD=true
-  ACTOR=a-developer)
+  ACTOR=a-developer FORK=)
 
 # run_with <VAR=value>... - runs the script with exactly these variables, besides the stub's;
 # sets $status, $output (its log), $args (Maven's arguments, one per line) and $outputs (what it
@@ -142,7 +142,7 @@ while IFS='|' read -r mode user token actor outcome; do
     off) expect "oss-index $mode, user '$user', token '$token', actor $actor: OSS Index off" \
       '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=false" && lacks_arg "ossIndexUsername"' ;;
     off-notice) expect "oss-index $mode with no credentials on a Dependabot run: OSS Index off, with a notice" \
-      '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=false" && logged "A Dependabot run gets no OSS Index secrets"' ;;
+      '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=false" && logged "This run gets no Actions secrets"' ;;
     *) expect "oss-index $mode, user '$user', token '$token', actor $actor: stops with \"$outcome\"" \
       '[ $status -eq 2 ] && logged "$outcome" && [ -z "$args" ]' ;;
   esac
@@ -159,6 +159,13 @@ false|||a-developer|off
 false|user|s3cret|dependabot[bot]|oss-index is false
 yes|user|s3cret|a-developer|oss-index must be auto, true or false
 CASES
+
+scan OSS_INDEX=auto ACTOR=a-contributor FORK=true
+expect "oss-index auto with no credentials on a pull request from a fork: OSS Index off, with a notice" \
+  '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=false" && logged "This run gets no Actions secrets"'
+scan OSS_INDEX=auto ACTOR=a-developer FORK=false
+expect "oss-index auto with no credentials on a pull request from the same repository stops it" \
+  '[ $status -eq 2 ] && logged "are the OSS Index secrets shared" && [ -z "$args" ]'
 
 # Each input the action passes, left unset on its own, stops the script before Maven runs, rather
 # than being taken as a default here.

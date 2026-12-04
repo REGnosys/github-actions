@@ -90,6 +90,8 @@ nvd decide UPDATE_OUTCOME=success CACHE_HIT= BEFORE="$first"
 expect "a complete update is saved under today's key, and decide hands the save its partial key" 'has_output save=today && has_output partial-key=nvd-data-2026-12-04-partial'
 nvd decide UPDATE_OUTCOME=success CACHE_HIT=true BEFORE="$first"
 expect "a complete update is not saved when the restore found today's key" 'has_output save=none'
+nvd decide UPDATE_OUTCOME=success CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-04-partial BEFORE="$first"
+expect "a complete update is saved under today's key when the restore found today's partial key" 'has_output save=today'
 nvd decide UPDATE_OUTCOME=failure CACHE_HIT= BEFORE="$first"
 expect "a failed update that changed the data is saved under a key of its own" 'has_output save=partial'
 nvd decide UPDATE_OUTCOME=cancelled CACHE_HIT=true BEFORE="$first"

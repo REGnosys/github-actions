@@ -33,9 +33,9 @@ inputs:
   oss-index:
     description: >-
       Whether the OSS Index analyzer runs. auto (the default): with both credentials below; without
-      them only on a Dependabot run, which gets no Actions secrets, and anywhere else no credentials
-      stop the scan, rather than it scanning without OSS Index. true: always, so both are needed.
-      false: never, so neither may be given.
+      them only on a run that gets no Actions secrets (a Dependabot run, or a pull request from a
+      fork), and anywhere else no credentials stop the scan, rather than it scanning without OSS
+      Index. true: always, so both are needed. false: never, so neither may be given.
     default: auto
   oss-index-username:
     description: OSS Index username, usually secrets.OSS_INDEX_USERNAME.
@@ -76,6 +76,7 @@ runs:
         FAIL_ON_CVSS: ${{ inputs.fail-on-cvss }}
         OSS_INDEX: ${{ inputs.oss-index }}
         ACTOR: ${{ github.actor }}
+        FORK: ${{ github.event.pull_request.head.repo.fork }}
         OSS_INDEX_USERNAME: ${{ inputs.oss-index-username }}
         OSS_INDEX_TOKEN: ${{ inputs.oss-index-token }}
         NODE_AUDIT: ${{ inputs.node-audit }}

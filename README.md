@@ -59,13 +59,13 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
       - uses: actions/setup-java@v6
         with: { java-version: '21', distribution: temurin }
       - id: nvd
-        uses: REGnosys/github-actions/owasp/nvd-data@v1.3.0
+        uses: REGnosys/github-actions/owasp/nvd-data@v2.0.0
         with:
           nvd-api-key: ${{ secrets.NVD_API_KEY }}
       - id: build
         run: mvn -B -ntp -DskipTests install
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: REGnosys/github-actions/owasp/scan@v1.3.0
+        uses: REGnosys/github-actions/owasp/scan@v2.0.0
         with:
           name: my-project
           suppression-files: allow-list.xml
@@ -78,8 +78,8 @@ on the data from an earlier run.
 
 `owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
 stops, so a secret that is not shared with the repository fails the scan instead of quietly
-scanning without OSS Index; only a Dependabot run, which gets no Actions secrets, scans without
-it, with a notice. Set `oss-index: 'false'` to scan without OSS Index on purpose.
+scanning without OSS Index; only a run that gets no Actions secrets (a Dependabot run, or a pull
+request from a fork) scans without it, with a notice. Set `oss-index: 'false'` to scan without OSS Index on purpose.
 
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,

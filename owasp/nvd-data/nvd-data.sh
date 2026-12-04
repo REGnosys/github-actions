@@ -64,7 +64,9 @@ case "${1:-}" in
     # A complete update goes under today's key, unless the restore already found it: a key cannot
     # be saved over. Other changed data (an update that failed, timed out or was cancelled
     # part-way) goes under today's partial key, one a day, so it keeps today's key free for a
-    # complete update. Data that did not change is not saved again.
+    # complete update. Data that did not change is not saved again. Two runs that day that both
+    # restored an older key and both stop part-way race for the partial key: the second save is
+    # refused with a warning, and its progress waits for the next run.
     if [ "$UPDATE_OUTCOME" = success ]; then
       if [ "$CACHE_HIT" = true ]; then save=none; else save=today; fi
     elif [ "$after" = "$BEFORE" ]; then

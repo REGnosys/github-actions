@@ -4,15 +4,16 @@
 #
 # Runs dependency-check-maven's aggregate or check goal against the NVD data owasp/nvd-data keeps,
 # with the flags every REGnosys scan shares: HTML report, fail at the CVSS threshold, no NVD update
-# (owasp/nvd-data does that), the caller's suppression files, and OSS Index when credentials are
-# given. Exits with Maven's status, so a finding at or above the threshold fails the step.
+# (owasp/nvd-data does that), the caller's suppression files, and OSS Index as OSS_INDEX says.
+# Exits with Maven's status, so a finding at or above the threshold fails the step.
 #
 # What each input means, and its default, is in owasp/scan's action.yml, which passes each one as
 # an environment variable of the same name in upper case (NAME, GOAL, WORKING_DIRECTORY,
 # SUPPRESSION_FILES, OUTPUT_DIRECTORY, DATA_DIRECTORY, PLUGIN_VERSION, FAIL_ON_CVSS, OSS_INDEX,
-# OSS_INDEX_USERNAME, OSS_INDEX_TOKEN, NODE_AUDIT, SCAN_DIRECTORIES, EXTRA_ARGS, UPLOAD), and ACTOR,
-# github.actor. Every one must be set. SUPPRESSION_FILES, PLUGIN_VERSION, the two OSS Index
-# credentials, SCAN_DIRECTORIES and EXTRA_ARGS may be empty; the others may not.
+# OSS_INDEX_USERNAME, OSS_INDEX_TOKEN, NODE_AUDIT, SCAN_DIRECTORIES, EXTRA_ARGS, UPLOAD), with
+# ACTOR, github.actor, and FORK, true for a pull request from a fork. Every one must be set.
+# SUPPRESSION_FILES, PLUGIN_VERSION, the two OSS Index credentials, SCAN_DIRECTORIES, EXTRA_ARGS and
+# FORK may be empty; the others may not.
 #
 # Paths are resolved as owasp/common.sh says, apart from those inside EXTRA_ARGS (-s settings.xml),
 # which Maven reads from WORKING_DIRECTORY. Optional: MVN, the Maven command (default mvn), and
@@ -34,7 +35,7 @@ fail() { echo "::error::$1" >&2; exit 2; }
 : "${NAME:?set NAME to the project name the report shows}" "${GOAL:?}" "${WORKING_DIRECTORY:?}"
 : "${OUTPUT_DIRECTORY:?}" "${DATA_DIRECTORY:?}" "${FAIL_ON_CVSS:?}" "${NODE_AUDIT:?}" "${UPLOAD:?}"
 : "${OSS_INDEX:?}" "${SUPPRESSION_FILES?}" "${PLUGIN_VERSION?}" "${OSS_INDEX_USERNAME?}"
-: "${OSS_INDEX_TOKEN?}" "${SCAN_DIRECTORIES?}" "${EXTRA_ARGS?}" "${ACTOR?}"
+: "${OSS_INDEX_TOKEN?}" "${SCAN_DIRECTORIES?}" "${EXTRA_ARGS?}" "${ACTOR?}" "${FORK?}"
 MVN="${MVN:-mvn}"
 
 case "$GOAL" in aggregate | check) ;; *) fail "goal must be aggregate or check, not '$GOAL'" ;; esac
@@ -43,9 +44,9 @@ case "$UPLOAD" in true | false) ;; *) fail "upload must be true or false, not '$
 case "$OSS_INDEX" in auto | true | false) ;; *) fail "oss-index must be auto, true or false, not '$OSS_INDEX'" ;; esac
 [[ "$FAIL_ON_CVSS" =~ ^(([0-9]|10)(\.[0-9]+)?|11(\.0+)?)$ ]] || fail "fail-on-cvss must be a CVSS score from 0 to 11, not '$FAIL_ON_CVSS'"
 # Whether the OSS Index analyzer runs. One credential without the other is never usable. auto
-# runs it with both, and without either only on a Dependabot run, which gets no Actions secrets;
-# anywhere else no secrets means they are not shared with the repository, which must not quietly
-# scan without OSS Index.
+# runs it with both, and without either only on a run that gets no Actions secrets (a Dependabot
+# run, or a pull request from a fork); anywhere else no secrets means they are not shared with the
+# repository, which must not quietly scan without OSS Index.
 if [ -n "$OSS_INDEX_USERNAME" ] && [ -n "$OSS_INDEX_TOKEN" ]; then credentials=both
 elif [ -z "$OSS_INDEX_USERNAME$OSS_INDEX_TOKEN" ]; then credentials=none
 else fail "oss-index-username and oss-index-token go together: one was given without the other"; fi
@@ -53,9 +54,9 @@ case "$OSS_INDEX/$credentials" in
   auto/both | true/both) oss_index=true ;;
   false/none) oss_index=false ;;
   auto/none)
-    [ "$ACTOR" = "dependabot[bot]" ] ||
+    [ "$ACTOR" = "dependabot[bot]" ] || [ "$FORK" = true ] ||
       fail "No OSS Index credentials: are the OSS Index secrets shared with this repository? Set oss-index to false to scan without it."
-    echo "::notice::A Dependabot run gets no OSS Index secrets, so this scan runs without OSS Index."
+    echo "::notice::This run gets no Actions secrets (a Dependabot run, or a pull request from a fork), so it scans without OSS Index."
     oss_index=false ;;
   true/none) fail "oss-index is true but no OSS Index credentials were given: are the OSS Index secrets shared with this repository?" ;;
   false/both) fail "oss-index is false, so oss-index-username and oss-index-token must be empty" ;;
