@@ -78,8 +78,9 @@ on the data from an earlier run.
 
 `owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
 stops, so a secret that is not shared with the repository fails the scan instead of quietly
-scanning without OSS Index; only a run that gets no Actions secrets (a Dependabot run, or a pull
-request from a fork) scans without it, with a notice. Set `oss-index: 'false'` to scan without OSS Index on purpose.
+scanning without OSS Index; the `oss-index` input's description lists the runs GitHub gives no
+secrets, which scan without it, with a notice. Set `oss-index: 'false'` to scan without OSS
+Index on purpose.
 
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,

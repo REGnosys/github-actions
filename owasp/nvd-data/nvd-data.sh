@@ -10,11 +10,11 @@
 # variable of the same name in upper case. DATA_DIRECTORY, resolved as owasp/common.sh says, is
 # needed by every command. update also needs NVD_API_KEY, PLUGIN_VERSION (may be empty),
 # TIME_LIMIT and EXTRA_ARGS (may be empty); decide needs UPDATE_OUTCOME (the update step's
-# outcome), CACHE_HIT (the restore's cache-hit output, may be empty), CACHE_MATCHED_KEY (the key the
-# restore found, may be empty), PARTIAL_KEY (the key a partial update is saved under) and BEFORE
-# (the fingerprint from before the update). MVN (default mvn) and TIMEOUT (default timeout) can
-# stand in for those commands. fingerprint and decide write their answers to $GITHUB_OUTPUT when
-# that is set; decide also writes partial-key, the key the partial save is to use.
+# outcome), PRIMARY_KEY (today's key, the restore's cache-primary-key), CACHE_MATCHED_KEY (the key
+# the restore found, may be empty) and BEFORE (the fingerprint from before the update). MVN
+# (default mvn) and TIMEOUT (default timeout) can stand in for those commands. fingerprint and
+# decide write their answers to $GITHUB_OUTPUT when that is set; decide also writes partial-key,
+# the key a partial save is to use, which it builds from PRIMARY_KEY.
 
 set -euo pipefail
 
@@ -59,26 +59,28 @@ case "${1:-}" in
     ;;
 
   decide)
-    : "${UPDATE_OUTCOME:?}" "${CACHE_HIT?}" "${CACHE_MATCHED_KEY?}" "${PARTIAL_KEY:?}" "${BEFORE:?}"
+    : "${UPDATE_OUTCOME:?}" "${PRIMARY_KEY:?}" "${CACHE_MATCHED_KEY?}" "${BEFORE:?}"
+    partial_key="$PRIMARY_KEY-partial"
     after="$(fingerprint)"
-    # A complete update goes under today's key, unless the restore already found it: a key cannot
-    # be saved over. Other changed data (an update that failed, timed out or was cancelled
-    # part-way) goes under today's partial key, one a day, so it keeps today's key free for a
-    # complete update. Data that did not change is not saved again. Two runs that day that both
-    # restored an older key and both stop part-way race for the partial key: the second save is
-    # refused with a warning, and its progress waits for the next run.
+    # A key cannot be saved over, so each of today's two keys is written once: a complete update
+    # under today's key, and data an update changed but did not finish (failed, timed out or
+    # cancelled) under today's partial key, which keeps today's key free. A part-way update is
+    # kept only when the restore found an earlier day's data (or none): when it found one of
+    # today's keys, today's data is already cached, and the save is skipped with a notice. Data
+    # that did not change is not saved again. Two runs that both restored an earlier day's data
+    # and both stop part-way race for the partial key, and actions/cache refuses the later save.
     if [ "$UPDATE_OUTCOME" = success ]; then
-      if [ "$CACHE_HIT" = true ]; then save=none; else save=today; fi
+      if [ "$CACHE_MATCHED_KEY" = "$PRIMARY_KEY" ]; then save=none; else save=today; fi
     elif [ "$after" = "$BEFORE" ]; then
       save=none
-    elif [ "$CACHE_MATCHED_KEY" = "$PARTIAL_KEY" ]; then
-      echo "::notice::Today's partial NVD data is already cached ($PARTIAL_KEY), so this run's progress is not saved."
+    elif [ "$CACHE_MATCHED_KEY" = "$PRIMARY_KEY" ] || [ "$CACHE_MATCHED_KEY" = "$partial_key" ]; then
+      echo "::notice::Today's NVD data is already cached ($CACHE_MATCHED_KEY), so this run's part-way progress is not saved."
       save=none
     else
       save=partial
     fi
     output save "$save"
-    output partial-key "$PARTIAL_KEY"
+    output partial-key "$partial_key"
     ;;
 
   *)

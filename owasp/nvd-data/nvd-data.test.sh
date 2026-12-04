@@ -37,22 +37,34 @@ mkdir -p "$ROOT" "$FAKE_HOME"
 # shellcheck disable=SC2034 # read by the checks
 VERSION="$(cat "$(dirname "$SCRIPT")/../dependency-check-version")"
 
-# nvd <command> [VAR=value]... - runs the script's command with DATA_DIRECTORY=nvd and the update's
-# inputs at the action's defaults, overridden by the variables given; sets $status, $output,
-# $outputs (what it wrote to $GITHUB_OUTPUT), $mvn_args and $timeout_args
-nvd() {
+# The inputs owasp/nvd-data's action.yml passes to each command, at its defaults.
+UPDATE_INPUTS=(NVD_API_KEY=test-key PLUGIN_VERSION= TIME_LIMIT=300m EXTRA_ARGS=)
+DECIDE_INPUTS=(UPDATE_OUTCOME=success PRIMARY_KEY=nvd-data-2026-12-04 CACHE_MATCHED_KEY= BEFORE=empty)
+
+# run_with <command> [VAR=value]... - runs the script's command with exactly these variables, besides
+# the stubs'; sets $status, $output, $outputs (what it wrote to $GITHUB_OUTPUT), $mvn_args and
+# $timeout_args
+run_with() {
   local command="$1"; shift
   rm -f "$TMPROOT/calls.mvn" "$TMPROOT/calls.timeout"; : >"$TMPROOT/github-output"
   status=0
   output="$(cd "$ROOT" && env -i PATH="$PATH" HOME="$FAKE_HOME" GITHUB_WORKSPACE="$ROOT" \
     GITHUB_OUTPUT="$TMPROOT/github-output" MVN="$TMPROOT/mvn" TIMEOUT="$TMPROOT/timeout" \
-    STUB_CALLS="$TMPROOT/calls" DATA_DIRECTORY=nvd NVD_API_KEY=test-key PLUGIN_VERSION= \
-    TIME_LIMIT=300m EXTRA_ARGS= CACHE_MATCHED_KEY= PARTIAL_KEY=nvd-data-2026-12-04-partial \
-    "$@" bash "$SCRIPT" "$command" 2>&1)" || status=$?
+    STUB_CALLS="$TMPROOT/calls" "$@" bash "$SCRIPT" "$command" 2>&1)" || status=$?
   outputs="$(cat "$TMPROOT/github-output")"
   mvn_args="$(cat "$TMPROOT/calls.mvn" 2>/dev/null || true)"
   # shellcheck disable=SC2034 # read by the checks
   timeout_args="$(cat "$TMPROOT/calls.timeout" 2>/dev/null || true)"
+}
+# nvd <command> [VAR=value]... - runs the command with DATA_DIRECTORY=nvd and its inputs at the
+# action's defaults, overridden by the variables given
+nvd() {
+  local command="$1"; shift
+  case "$command" in
+    update) run_with update DATA_DIRECTORY=nvd "${UPDATE_INPUTS[@]}" "$@" ;;
+    decide) run_with decide DATA_DIRECTORY=nvd "${DECIDE_INPUTS[@]}" "$@" ;;
+    *) run_with "$command" DATA_DIRECTORY=nvd "$@" ;;
+  esac
 }
 expect() {
   if eval "$2"; then PASS=$((PASS + 1)); else
@@ -85,29 +97,54 @@ echo bbbb >"$ROOT/nvd/odc.mv.db"
 nvd fingerprint; second="${outputs#fingerprint=}"
 expect "a file rewritten with other content of the same size changes the fingerprint" '[ "$first" != empty ] && [ "$first" != "$second" ]'
 
-# decide, with the data as it now is ($second) or as it was before ($first)
-nvd decide UPDATE_OUTCOME=success CACHE_HIT= BEFORE="$first"
-expect "a complete update is saved under today's key, and decide hands the save its partial key" 'has_output save=today && has_output partial-key=nvd-data-2026-12-04-partial'
-nvd decide UPDATE_OUTCOME=success CACHE_HIT=true BEFORE="$first"
-expect "a complete update is not saved when the restore found today's key" 'has_output save=none'
-nvd decide UPDATE_OUTCOME=success CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-04-partial BEFORE="$first"
-expect "a complete update is saved under today's key when the restore found today's partial key" 'has_output save=today'
-nvd decide UPDATE_OUTCOME=failure CACHE_HIT= BEFORE="$first"
-expect "a failed update that changed the data is saved under a key of its own" 'has_output save=partial'
-nvd decide UPDATE_OUTCOME=cancelled CACHE_HIT=true BEFORE="$first"
-expect "a cancelled update that changed the data is saved under a key of its own" 'has_output save=partial'
-nvd decide UPDATE_OUTCOME=failure CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-03 BEFORE="$first"
-expect "a failed update that changed data restored from an earlier day is saved as today's partial" 'has_output save=partial'
-nvd decide UPDATE_OUTCOME=failure CACHE_HIT= CACHE_MATCHED_KEY=nvd-data-2026-12-04-partial BEFORE="$first"
-expect "a failed update is not saved when today's partial key was what the restore found, and it says why" \
-  'has_output save=none && printf "%s" "$output" | grep -qF "already cached (nvd-data-2026-12-04-partial)"'
-nvd decide UPDATE_OUTCOME=failure CACHE_HIT= BEFORE="$second"
-expect "a failed update that changed nothing is not saved" 'has_output save=none'
-nvd decide UPDATE_OUTCOME=skipped CACHE_HIT= BEFORE="$second"
-expect "an update that did not run is not saved" 'has_output save=none'
+# decide: the update's outcome, the key the restore found, whether the data changed, and the save.
+# One row per case: outcome|matched key|data before (first: changed since, second: unchanged)|save.
+today=nvd-data-2026-12-04
+while IFS='|' read -r outcome matched before save; do
+  [ -n "$outcome" ] || continue
+  if [ "$before" = first ]; then before="$first"; else before="$second"; fi
+  nvd decide UPDATE_OUTCOME="$outcome" CACHE_MATCHED_KEY="$matched" BEFORE="$before"
+  expect "an update that ended $outcome, after restoring '${matched:-nothing}', is saved: $save" \
+    '[ $status -eq 0 ] && has_output "save=$save" && has_output "partial-key=$today-partial"'
+done <<CASES
+success||second|today
+success|nvd-data-2026-12-03|second|today
+success|$today-partial|second|today
+success|$today|second|none
+failure||first|partial
+failure|nvd-data-2026-12-03|first|partial
+cancelled|nvd-data-2026-12-03-partial|first|partial
+failure|$today-partial|first|none
+cancelled|$today|first|none
+failure|nvd-data-2026-12-03|second|none
+skipped||second|none
+CASES
 
-nvd decide CACHE_HIT= BEFORE="$second"
-expect "decide without UPDATE_OUTCOME stops" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF UPDATE_OUTCOME'
+for matched in "$today" "$today-partial"; do
+  nvd decide UPDATE_OUTCOME=failure CACHE_MATCHED_KEY="$matched" BEFORE="$first"
+  expect "a part-way update after restoring $matched says why it is not saved" \
+    'printf "%s" "$output" | grep -qF "already cached ($matched)"'
+done
+nvd decide UPDATE_OUTCOME=failure CACHE_MATCHED_KEY=nvd-data-2026-12-03 BEFORE="$second"
+expect "an update that changed nothing is not saved, and gives no notice" '! printf "%s" "$output" | grep -qF "already cached"'
+
+# Each input a command needs, left unset on its own, stops it.
+for command in update decide; do
+  if [ "$command" = update ]; then inputs=("${UPDATE_INPUTS[@]}"); else inputs=("${DECIDE_INPUTS[@]}"); fi
+  for missing in "${inputs[@]}"; do
+    var="${missing%%=*}"
+    without=()
+    for kept in "${inputs[@]}"; do [ "${kept%%=*}" = "$var" ] || without+=("$kept"); done
+    run_with "$command" DATA_DIRECTORY=nvd "${without[@]}"
+    expect "$command with $var unset stops" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF "$var" && [ -z "$mvn_args" ]'
+  done
+done
+for required in UPDATE_OUTCOME PRIMARY_KEY BEFORE; do
+  nvd decide "$required="
+  expect "decide with an empty $required stops" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF "$required"'
+done
+run_with fingerprint
+expect "fingerprint without DATA_DIRECTORY stops" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF DATA_DIRECTORY'
 
 nvd tidy
 expect "an unknown command stops it" '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF usage'
