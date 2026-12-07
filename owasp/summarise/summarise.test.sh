@@ -52,8 +52,9 @@ while IFS='|' read -r nvd update scans steps job want; do
   expect "nvd $nvd/$update, scans '$scans', steps '$steps', job $job: $want" \
     '[ $status -eq 0 ] && [ "$result" = failure ] && [ "$details" = "$want" ] && [ "$(warnings)" -eq "$(sentences "$want")" ]'
 done <<'CASES'
-skipped||demo: skipped|The build: skipped|failure|A step before the NVD data step failed, so nothing was scanned (see the run log).
+skipped||demo: skipped|The build: skipped|failure|The NVD data step did not run, so nothing was scanned (see the run log).
 failure||demo: success||failure|The NVD data step failed (see its log).
+cancelled||demo: cancelled||cancelled|The NVD data step was cancelled. The demo scan was cancelled.
 success|failure|demo: success||success|The NVD data update did not complete, so the scan used older cached data.
 success|failure|engine: success;ingest: success||success|The NVD data update did not complete, so the scans used older cached data.
 success|failure|demo: failure||failure|The NVD data update did not complete. The demo scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log).
@@ -62,7 +63,10 @@ success|failure|demo: skipped|The build: failure|failure|The NVD data update did
 success|success|backend: success;npm: skipped|Staging the npm scan: failure|failure|Staging the npm scan failed (see its log). The npm scan did not run.
 success|success|engine: failure;engine-enrich: success;ingest: failure||failure|The engine and ingest scans failed: a finding at or above the CVSS threshold (see their reports), or they could not run (see their logs).
 success|success|a: failure;b: failure;c: failure||failure|The a, b and c scans failed: a finding at or above the CVSS threshold (see their reports), or they could not run (see their logs).
-success|success|a: skipped;b: cancelled||cancelled|The a and b scans did not run.
+success|success|a: skipped;b: skipped||failure|The a and b scans did not run.
+success|success|a: cancelled;b: skipped||cancelled|The b scan did not run. The a scan was cancelled.
+success|success|a: cancelled;b: cancelled||cancelled|The a and b scans were cancelled.
+success|success|backend: success|OSS Index for the backend scan: failure|success|OSS Index for the backend scan failed (see its log).
 success|success|demo: success|The report upload: failure|failure|The report upload failed (see its log).
 success|success|demo: success|The base image scan: cancelled|success|The base image scan was cancelled.
 success|success|demo: success||failure|A step failed (see the run log).

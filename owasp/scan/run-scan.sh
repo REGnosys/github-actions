@@ -18,7 +18,8 @@
 # Paths are resolved as owasp/common.sh says, apart from those inside EXTRA_ARGS (-s settings.xml),
 # which Maven reads from WORKING_DIRECTORY. Optional: MVN, the Maven command (default mvn), and
 # GITHUB_WORKSPACE, the repository root (default the current directory). Writes report-directory,
-# the resolved OUTPUT_DIRECTORY, to $GITHUB_OUTPUT when that is set, for the upload.
+# the resolved OUTPUT_DIRECTORY, to $GITHUB_OUTPUT when that is set, for the upload, and
+# oss-index-outcome: skipped, or success or failure by whether Maven's log shows an OSS Index error.
 #
 # A value it cannot use stops it with exit status 2 before Maven runs, rather than being ignored:
 # a goal other than aggregate or check, a boolean other than true or false, a threshold outside
@@ -92,4 +93,21 @@ cd "$(resolve_path "$WORKING_DIRECTORY")"
 printf '%s' "$MVN"; for a in "${args[@]}"; do
   case "$a" in -DossIndexPassword=*) printf ' %s' "-DossIndexPassword=***" ;; *) printf ' %q' "$a" ;; esac
 done; echo
-exec "$MVN" "${args[@]}"
+if [ "$oss_index_enabled" = false ]; then
+  output oss-index-outcome skipped >/dev/null
+  exec "$MVN" "${args[@]}"
+fi
+# With OSS Index on, Maven's log is kept to tell whether OSS Index failed: with
+# ossIndexWarnOnlyOnRemoteErrors the scan goes on and passes without its findings, so the log is the
+# only sign. These are dependency-check 12.2.2's messages for a request that failed.
+log="$(mktemp)"
+# With pipefail, the pipeline's status is Maven's when Maven fails, since tee does not.
+if "$MVN" "${args[@]}" 2>&1 | tee "$log"; then status=0; else status=$?; fi
+if grep -qE "Failed to fetch component-report|Failed to establish socket to Sonatype OSS Index" "$log"; then
+  echo "::warning::OSS Index could not be reached, so the $NAME scan ran without its findings."
+  output oss-index-outcome failure >/dev/null
+else
+  output oss-index-outcome success >/dev/null
+fi
+rm -f "$log"
+exit "$status"

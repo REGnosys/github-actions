@@ -50,33 +50,39 @@ join() {
 problems=()
 read_list scans "$SCANS"
 [ ${#names[@]} -gt 0 ] || fail "scans needs at least one 'name: outcome' line"
-failed=(); not_run=()
-for i in "${!names[@]}"; do
-  case "${outcomes[$i]}" in
-    failure) failed+=("${names[$i]}") ;;
-    skipped | cancelled) not_run+=("${names[$i]}") ;;
+scan_names=("${names[@]}"); scan_outcomes=("${outcomes[@]}")
+read_list steps "$STEPS"
+step_names=(${names[@]+"${names[@]}"}); step_outcomes=(${outcomes[@]+"${outcomes[@]}"})
+
+failed=(); not_run=(); cancelled=()
+for i in "${!scan_names[@]}"; do
+  case "${scan_outcomes[$i]}" in
+    failure) failed+=("${scan_names[$i]}") ;;
+    skipped) not_run+=("${scan_names[$i]}") ;;
+    cancelled) cancelled+=("${scan_names[$i]}") ;;
   esac
 done
-if [ ${#names[@]} -eq 1 ]; then scans=scan; else scans=scans; fi
-read_list steps "$STEPS"
+if [ ${#scan_names[@]} -eq 1 ]; then scans=scan; else scans=scans; fi
 
+# The NVD data step comes first, so when it did not run, nothing after it did either.
 if [ "$NVD_DATA" = skipped ]; then
-  # The NVD data step comes first, so it is skipped only when a step before it failed.
-  problems+=("A step before the NVD data step failed, so nothing was scanned (see the run log)")
-elif [ "$NVD_DATA" != success ]; then
+  problems+=("The NVD data step did not run, so nothing was scanned (see the run log)")
+elif [ "$NVD_DATA" = cancelled ]; then
+  problems+=("The NVD data step was cancelled")
+elif [ "$NVD_DATA" = failure ]; then
   problems+=("The NVD data step failed (see its log)")
-elif [ "$NVD_UPDATE" != success ] && [ $((${#failed[@]} + ${#not_run[@]})) -eq 0 ]; then
+elif [ "$NVD_UPDATE" != success ] && [ $((${#failed[@]} + ${#not_run[@]} + ${#cancelled[@]})) -eq 0 ]; then
   problems+=("The NVD data update did not complete, so the $scans used older cached data")
 elif [ "$NVD_UPDATE" != success ]; then
   problems+=("The NVD data update did not complete")
 fi
 
 if [ "$NVD_DATA" != skipped ]; then
-  for i in "${!names[@]}"; do
-    case "${outcomes[$i]}" in
-      failure) problems+=("${names[$i]} failed (see its log)") ;;
-      skipped) problems+=("${names[$i]} did not run") ;;
-      cancelled) problems+=("${names[$i]} was cancelled") ;;
+  for i in "${!step_names[@]}"; do
+    case "${step_outcomes[$i]}" in
+      failure) problems+=("${step_names[$i]} failed (see its log)") ;;
+      skipped) problems+=("${step_names[$i]} did not run") ;;
+      cancelled) problems+=("${step_names[$i]} was cancelled") ;;
     esac
   done
   if [ ${#failed[@]} -eq 1 ]; then
@@ -86,6 +92,8 @@ if [ "$NVD_DATA" != skipped ]; then
   fi
   if [ ${#not_run[@]} -eq 1 ]; then problems+=("The ${not_run[0]} scan did not run")
   elif [ ${#not_run[@]} -gt 1 ]; then problems+=("The $(join "${not_run[@]}") scans did not run"); fi
+  if [ ${#cancelled[@]} -eq 1 ]; then problems+=("The ${cancelled[0]} scan was cancelled")
+  elif [ ${#cancelled[@]} -gt 1 ]; then problems+=("The $(join "${cancelled[@]}") scans were cancelled"); fi
 fi
 
 # A step none of the above names failed.

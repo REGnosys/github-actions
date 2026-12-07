@@ -80,6 +80,14 @@ jobs:
         with:
           nvd-api-key: ''
           data-directory: test-nvd-data
+      # Saves on a pull request too, so a change to the save path is tested before it merges. Its
+      # own data directory gives it a cache of its own.
+      - id: saved
+        uses: ./owasp/nvd-data
+        with:
+          nvd-api-key: test-key
+          data-directory: test-nvd-data-saved
+          save: 'true'
       - id: bad-save
         uses: ./owasp/nvd-data
         continue-on-error: true
@@ -91,12 +99,14 @@ jobs:
           UPDATED: ${{ steps.updated.outputs.update-outcome }}
           NO_KEY: ${{ steps.no-key.outputs.update-outcome }}
           BAD_SAVE: ${{ steps.bad-save.outcome }}
+          SAVED: ${{ steps.saved.outputs.update-outcome }}
         run: |
           test "$BAD_SAVE" = failure || { echo "::error::save: maybe should fail, got '$BAD_SAVE'"; exit 1; }
           test "$UPDATED" = success || { echo "::error::expected success, got '$UPDATED'"; exit 1; }
+          test "$SAVED" = success || { echo "::error::expected the saving run's update to succeed, got '$SAVED'"; exit 1; }
           test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
           grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"
-          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 1
+          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 2
 
   # Runs owasp/summarise as a caller would, after a build step that failed under
   # continue-on-error, with multi-line scans and steps.

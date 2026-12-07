@@ -83,6 +83,7 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
             my-project: ${{ steps.scan.outcome }}
           steps: |
             The build: ${{ steps.build.outcome }}
+            OSS Index: ${{ steps.scan.outputs.oss-index-outcome || 'skipped' }}
           job-status: ${{ job.status }}
       - if: ${{ !cancelled() && github.event_name == 'schedule' }}
         uses: REGnosys/github-actions/slack-notify@v2.1.0
@@ -102,7 +103,9 @@ stops, so a secret that is not shared with the repository fails the scan instead
 scanning without OSS Index; the `oss-index` input's description lists the runs GitHub gives no
 secrets, which scan without it, with a notice. Set `oss-index: 'false'` to scan without OSS
 Index on purpose. An OSS Index outage only warns, and the scan goes on without OSS Index's
-findings; `extra-args: -DossIndexWarnOnlyOnRemoteErrors=false` fails it instead.
+findings and a warning; its `oss-index-outcome` output is then `failure`, which `owasp/summarise`
+reports when it is listed in `steps`, as above. `extra-args: -DossIndexWarnOnlyOnRemoteErrors=false`
+fails the scan instead.
 
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,
