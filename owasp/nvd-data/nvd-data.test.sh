@@ -39,7 +39,8 @@ VERSION="$(cat "$(dirname "$SCRIPT")/../dependency-check-version")"
 
 # The inputs owasp/nvd-data's action.yml passes to each command, at its defaults.
 UPDATE_INPUTS=(NVD_API_KEY=test-key PLUGIN_VERSION= TIME_LIMIT=300m EXTRA_ARGS=)
-DECIDE_INPUTS=(UPDATE_OUTCOME=success PRIMARY_KEY=nvd-data-2026-12-04 CACHE_MATCHED_KEY= BEFORE=empty)
+DECIDE_INPUTS=(UPDATE_OUTCOME=success PRIMARY_KEY=nvd-data-2026-12-04 CACHE_MATCHED_KEY= BEFORE=empty
+  SAVE_BRANCH=default-branch EVENT_NAME=push REF_NAME=master DEFAULT_BRANCH=master)
 
 # run_with <command> [VAR=value]... - runs the script's command with exactly these variables, besides
 # the stubs'; sets $status, $output, $outputs (what it wrote to $GITHUB_OUTPUT), $mvn_args and
@@ -128,6 +129,38 @@ done
 nvd decide UPDATE_OUTCOME=failure CACHE_MATCHED_KEY=nvd-data-2026-12-03 BEFORE="$second"
 expect "an update that changed nothing is not saved, and gives no notice" '! printf "%s" "$output" | grep -qF "already cached"'
 
+# save-branch, the run's event, branch and default branch, and whether a complete update is saved.
+# One row per case: save-branch|event|ref name|default branch|save.
+while IFS='|' read -r save_branch event ref default save; do
+  [ -n "$save_branch" ] || continue
+  nvd decide SAVE_BRANCH="$save_branch" EVENT_NAME="$event" REF_NAME="$ref" DEFAULT_BRANCH="$default"
+  expect "save-branch $save_branch, a $event run on '$ref' (default branch '$default'): save $save" \
+    '[ $status -eq 0 ] && has_output "save=$save"'
+  if [ "$save" = none ]; then
+    expect "save-branch $save_branch, a $event run on '$ref': says why it is not saved" \
+      'printf "%s" "$output" | grep -qF "only runs on"'
+  fi
+done <<'CASES'
+default-branch|push|master|master|today
+default-branch|schedule|master||today
+default-branch|workflow_dispatch|master|master|today
+default-branch|push|11.x.x|master|none
+default-branch|pull_request|12/merge|master|none
+11.x.x|push|11.x.x|master|today
+11.x.x|push|master|master|none
+11.x.x|pull_request|12/merge|master|none
+any|pull_request|12/merge|master|today
+any|push|feature|master|today
+CASES
+
+nvd decide UPDATE_OUTCOME=failure CACHE_MATCHED_KEY=nvd-data-2026-12-03 BEFORE="$second" EVENT_NAME=pull_request REF_NAME=12/merge
+expect "a pull request's update that changed nothing gives no save-branch notice" \
+  '[ $status -eq 0 ] && has_output "save=none" && ! printf "%s" "$output" | grep -qF "only runs on"'
+
+nvd decide EVENT_NAME=workflow_dispatch DEFAULT_BRANCH=
+expect "save-branch default-branch on a run that does not name the default branch stops" \
+  '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "give the branch"'
+
 # Each input a command needs, left unset on its own, stops it.
 for command in update decide; do
   if [ "$command" = update ]; then inputs=("${UPDATE_INPUTS[@]}"); else inputs=("${DECIDE_INPUTS[@]}"); fi
@@ -139,7 +172,7 @@ for command in update decide; do
     expect "$command with $var unset stops" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF "$var" && [ -z "$mvn_args" ]'
   done
 done
-for required in UPDATE_OUTCOME PRIMARY_KEY BEFORE; do
+for required in UPDATE_OUTCOME PRIMARY_KEY BEFORE SAVE_BRANCH EVENT_NAME; do
   nvd decide "$required="
   expect "decide with an empty $required stops" '[ $status -ne 0 ] && printf "%s" "$output" | grep -qF "$required"'
 done

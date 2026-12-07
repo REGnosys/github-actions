@@ -24,6 +24,7 @@ jobs:
           sh base-image-scan/scan-base-images.test.sh
           bash owasp/scan/run-scan.test.sh
           bash owasp/nvd-data/nvd-data.test.sh
+          bash owasp/summarise/summarise.test.sh
 
   # Runs owasp/scan as a caller would, with a stub Maven that writes a report and fails as a scan
   # with a finding does: the step must fail, and the report must still upload (checked by the
@@ -87,6 +88,35 @@ jobs:
           test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
           grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"
           test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 1
+
+  # Runs owasp/summarise as a caller would, after a build step that failed under
+  # continue-on-error, with multi-line scans and steps.
+  owasp-summarise:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v7
+      - id: build
+        continue-on-error: true
+        run: exit 1
+      - id: summary
+        if: ${{ !cancelled() }}
+        uses: ./owasp/summarise
+        with:
+          nvd-data: success
+          nvd-update: failure
+          scans: |
+            backend: skipped
+            npm: success
+          steps: |
+            The backend build: ${{ steps.build.outcome }}
+          job-status: ${{ job.status }}
+      - env:
+          STATUS: ${{ steps.summary.outputs.status }}
+          DETAILS: ${{ steps.summary.outputs.details }}
+        run: |
+          test "$STATUS" = failure || { echo "::error::expected failure, got '$STATUS'"; exit 1; }
+          want="The NVD data update did not complete. The backend build failed (see its log). The backend scan did not run."
+          test "$DETAILS" = "$want" || { echo "::error::expected '$want', got '$DETAILS'"; exit 1; }
 
   # Runs the action as a caller would, on an image with fixable CVEs: the scan must fail with the
   # right outcome, and the report must still upload (checked by the next job).

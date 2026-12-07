@@ -11,7 +11,9 @@
 # needed by every command. update also needs NVD_API_KEY, PLUGIN_VERSION (may be empty),
 # TIME_LIMIT and EXTRA_ARGS (may be empty); decide needs UPDATE_OUTCOME (the update step's
 # outcome), PRIMARY_KEY (today's key, the restore's cache-primary-key), CACHE_MATCHED_KEY (the key
-# the restore found, may be empty) and BEFORE (the fingerprint from before the update). MVN
+# the restore found, may be empty), BEFORE (the fingerprint from before the update), SAVE_BRANCH,
+# EVENT_NAME and REF_NAME (github.event_name and github.ref_name) and DEFAULT_BRANCH (the
+# repository's default branch, empty on a scheduled run, whose event does not name it). MVN
 # (default mvn) and TIMEOUT (default timeout) can stand in for those commands. fingerprint and
 # decide write their answers to $GITHUB_OUTPUT when that is set; decide also writes partial-key,
 # the key a partial save is to use, which it builds from PRIMARY_KEY.
@@ -60,6 +62,22 @@ case "${1:-}" in
 
   decide)
     : "${UPDATE_OUTCOME:?}" "${PRIMARY_KEY:?}" "${CACHE_MATCHED_KEY?}" "${BEFORE:?}"
+    : "${SAVE_BRANCH:?}" "${EVENT_NAME:?}" "${REF_NAME?}" "${DEFAULT_BRANCH?}"
+    # Whether this run's branch saves, as save-branch says. GitHub runs a scheduled workflow on the
+    # default branch, and a pull request's run is on no branch (its ref_name is N/merge).
+    save_branch="$SAVE_BRANCH"
+    if [ "$SAVE_BRANCH" = default-branch ] && [ "$EVENT_NAME" != schedule ]; then
+      if [ -z "$DEFAULT_BRANCH" ]; then
+        echo "::error::save-branch is default-branch, but a $EVENT_NAME run does not say which branch that is: give the branch's name instead." >&2
+        exit 2
+      fi
+      save_branch="$DEFAULT_BRANCH"
+    fi
+    case "$SAVE_BRANCH/$EVENT_NAME" in
+      any/* | default-branch/schedule) branch_saves=true ;;
+      */pull_request | */pull_request_target) branch_saves=false ;;
+      *) if [ "$REF_NAME" = "$save_branch" ]; then branch_saves=true; else branch_saves=false; fi ;;
+    esac
     partial_key="$PRIMARY_KEY-partial"
     after="$(fingerprint)"
     # A key cannot be saved over, so each of today's two keys is written once: a complete update
@@ -78,6 +96,10 @@ case "${1:-}" in
       save=none
     else
       save=partial
+    fi
+    if [ "$save" != none ] && [ "$branch_saves" = false ]; then
+      echo "::notice::This run's NVD data is not saved: only runs on $save_branch save it (save-branch)."
+      save=none
     fi
     output save "$save"
     output partial-key "$partial_key"

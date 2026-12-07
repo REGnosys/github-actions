@@ -39,8 +39,8 @@ VERSION="$(cat "$(dirname "$SCRIPT")/../dependency-check-version")"
 # which needs no credentials, with NAME=demo, on a run that gets Actions secrets.
 DEFAULTS=(NAME=demo GOAL=aggregate WORKING_DIRECTORY=. SUPPRESSION_FILES= OUTPUT_DIRECTORY=reports
   DATA_DIRECTORY=.dependency-check-data PLUGIN_VERSION= FAIL_ON_CVSS=7 OSS_INDEX=false
-  OSS_INDEX_USERNAME= OSS_INDEX_TOKEN= NODE_AUDIT=false SCAN_DIRECTORIES= EXTRA_ARGS= UPLOAD=true
-  RUN_HAS_NO_SECRETS=false)
+  OSS_INDEX_USERNAME= OSS_INDEX_TOKEN= FAIL_ON_OSS_INDEX_ERROR=false NODE_AUDIT=false SCAN_DIRECTORIES=
+  EXTRA_ARGS= UPLOAD=true RUN_HAS_NO_SECRETS=false)
 
 # run_with <VAR=value>... - runs the script with exactly these variables, besides the stub's;
 # sets $status, $output (its log), $args (Maven's arguments, one per line) and $outputs (what it
@@ -96,6 +96,16 @@ expect "a ~ path is from the home directory, as actions/cache and the upload rea
 scan NODE_AUDIT=true OSS_INDEX=auto OSS_INDEX_USERNAME=user OSS_INDEX_TOKEN=s3cret
 expect "node audit and OSS Index credentials are passed, and the token is masked in the log" \
   'has_arg "-DnodeAuditAnalyzerEnabled=true" && has_arg "-DossIndexAnalyzerEnabled=true" && has_arg "-DossIndexUsername=user" && has_arg "-DossIndexPassword=s3cret" && logged "-DossIndexPassword=***" && ! logged s3cret'
+
+expect "with OSS Index on, an OSS Index error only warns by default" 'has_arg "-DossIndexWarnOnlyOnRemoteErrors=true"'
+
+scan OSS_INDEX=auto OSS_INDEX_USERNAME=user OSS_INDEX_TOKEN=s3cret FAIL_ON_OSS_INDEX_ERROR=true
+expect "fail-on-oss-index-error true leaves an OSS Index error failing the scan" \
+  '[ $status -eq 0 ] && has_arg "-DossIndexAnalyzerEnabled=true" && lacks_arg "ossIndexWarnOnlyOnRemoteErrors"'
+
+scan FAIL_ON_OSS_INDEX_ERROR=yes
+expect "a fail-on-oss-index-error other than true or false stops it" \
+  '[ $status -eq 2 ] && logged "fail-on-oss-index-error must be true or false" && [ -z "$args" ]'
 
 scan EXTRA_ARGS="-P regnosys -s settings.xml"
 expect "extra arguments are split on spaces" 'has_arg "-P" && has_arg "regnosys" && has_arg "-s" && has_arg "settings.xml"'
@@ -177,7 +187,8 @@ for missing in "${DEFAULTS[@]}"; do
   expect "an unset $var stops it" '[ $status -ne 0 ] && logged "$var" && [ -z "$args" ]'
 done
 
-for required in NAME GOAL WORKING_DIRECTORY OUTPUT_DIRECTORY DATA_DIRECTORY FAIL_ON_CVSS NODE_AUDIT UPLOAD OSS_INDEX RUN_HAS_NO_SECRETS; do
+for required in NAME GOAL WORKING_DIRECTORY OUTPUT_DIRECTORY DATA_DIRECTORY FAIL_ON_CVSS NODE_AUDIT UPLOAD OSS_INDEX \
+  FAIL_ON_OSS_INDEX_ERROR RUN_HAS_NO_SECRETS; do
   scan "$required="
   expect "an empty $required stops it" '[ $status -ne 0 ] && logged "$required" && [ -z "$args" ]'
 done

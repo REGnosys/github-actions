@@ -24,6 +24,14 @@ inputs:
   extra-args:
     description: Further Maven arguments for the update, such as -s settings.xml or proxy settings, split on spaces and newlines.
     default: ''
+  save-branch:
+    description: >-
+      Which runs save the updated data: default-branch (the default), runs on the repository's
+      default branch, scheduled runs included; a branch name, runs on that branch; or any, every
+      run. A pull request's run never matches a branch. Each branch has its own cache, which every
+      other branch can read from the default branch's, so a pull request that saved would add
+      another copy (over 100 MB) the repository's other runs never read.
+    default: default-branch
 outputs:
   update-outcome:
     description: success, or failure when the update failed or ran out of time.
@@ -78,6 +86,10 @@ runs:
         PRIMARY_KEY: ${{ steps.restore.outputs.cache-primary-key }}
         CACHE_MATCHED_KEY: ${{ steps.restore.outputs.cache-matched-key }}
         BEFORE: ${{ steps.before.outputs.fingerprint }}
+        SAVE_BRANCH: ${{ inputs.save-branch }}
+        EVENT_NAME: ${{ github.event_name }}
+        REF_NAME: ${{ github.ref_name }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: bash "$GITHUB_ACTION_PATH/nvd-data.sh" decide
 
     - if: always() && steps.decide.outputs.save == 'today'

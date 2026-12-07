@@ -9,6 +9,7 @@ carrying its own. Today these are the CVE scan's building blocks.
 | [`slack-notify`](slack-notify/action.yml) | Posts a scan's result to Slack: passed, or failed with what failed. Fails when the webhook is empty. |
 | [`owasp/nvd-data`](owasp/nvd-data/action.yml) | Restores the NVD data OWASP dependency-check scans with, brings it up to date and saves it again. A failed update does not fail the step; its `update-outcome` output says so. |
 | [`owasp/scan`](owasp/scan/action.yml) | Runs one OWASP dependency-check scan with the shared flags, failing at the CVSS threshold, and uploads the report even when the scan fails. |
+| [`owasp/summarise`](owasp/summarise/action.yml) | Says what a CVE scan run found, from each step's outcome: a status and the problems, for `slack-notify`. |
 
 ## Using them
 
@@ -59,28 +60,49 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
       - uses: actions/setup-java@v6
         with: { java-version: '21', distribution: temurin }
       - id: nvd
-        uses: REGnosys/github-actions/owasp/nvd-data@v2.0.0
+        uses: REGnosys/github-actions/owasp/nvd-data@v2.1.0
         with:
           nvd-api-key: ${{ secrets.NVD_API_KEY }}
       - id: build
         run: mvn -B -ntp -DskipTests install
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: REGnosys/github-actions/owasp/scan@v2.0.0
+      - id: scan
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: REGnosys/github-actions/owasp/scan@v2.1.0
         with:
           name: my-project
           suppression-files: allow-list.xml
           oss-index-username: ${{ secrets.OSS_INDEX_USERNAME }}
           oss-index-token: ${{ secrets.OSS_INDEX_TOKEN }}
+      - id: summary
+        if: ${{ !cancelled() }}
+        uses: REGnosys/github-actions/owasp/summarise@v2.1.0
+        with:
+          nvd-data: ${{ steps.nvd.outcome }}
+          nvd-update: ${{ steps.nvd.outputs.update-outcome }}
+          scans: |
+            my-project: ${{ steps.scan.outcome }}
+          steps: |
+            The build: ${{ steps.build.outcome }}
+          job-status: ${{ job.status }}
+      - if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        uses: REGnosys/github-actions/slack-notify@v2.1.0
+        with:
+          webhook: ${{ secrets.SLACK_GITHUB_WEBHOOK_URL }}
+          status: ${{ steps.summary.outputs.status || job.status }}
+          details: ${{ steps.summary.outputs.details }}
 ```
 
 `steps.nvd.outputs.update-outcome` is `failure` when the update did not complete, so the scan ran
-on the data from an earlier run.
+on the data from an earlier run; `owasp/summarise` then reports it, so Slack does not post a plain
+pass. The NVD data is saved from runs on the default branch only (`save-branch`), since every other
+branch, a pull request's included, can read the default branch's cache.
 
 `owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
 stops, so a secret that is not shared with the repository fails the scan instead of quietly
 scanning without OSS Index; the `oss-index` input's description lists the runs GitHub gives no
 secrets, which scan without it, with a notice. Set `oss-index: 'false'` to scan without OSS
-Index on purpose.
+Index on purpose. An OSS Index outage only warns, and the scan goes on without OSS Index's
+findings; set `fail-on-oss-index-error: 'true'` to fail instead.
 
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,
@@ -98,6 +120,7 @@ sh base-image-scan/list-base-images.test.sh
 sh base-image-scan/scan-base-images.test.sh
 bash owasp/scan/run-scan.test.sh
 bash owasp/nvd-data/nvd-data.test.sh
+bash owasp/summarise/summarise.test.sh
 ```
 
 After a change merges, publish a new release with the next version tag.
