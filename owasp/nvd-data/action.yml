@@ -28,7 +28,8 @@ inputs:
     description: >-
       true to save the updated data, false to only restore and update it. The default saves on a
       scheduled run or a run on the repository's default branch, whose cache every other branch
-      reads. For a release branch's own copy: save: ${{ github.ref_name == '11.x.x' }}.
+      reads. For a release branch's own copy, set it to an expression comparing github.ref_name with
+      that branch's name. (A description cannot hold an expression: GitHub evaluates it.)
     default: ${{ github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch }}
 outputs:
   update-outcome:

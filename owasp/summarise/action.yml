@@ -14,8 +14,9 @@ inputs:
     default: ''
   scans:
     description: >-
-      One line per owasp/scan step, "name: outcome", such as backend: ${{ steps.scan.outcome }},
-      in the order to report them. The name is what the report calls the scan.
+      One line per owasp/scan step, "name: outcome", in the order to report them, with the outcome
+      an expression giving the step's outcome, as in the README's example. The name is what the
+      report calls the scan.
     required: true
   steps:
     description: >-
