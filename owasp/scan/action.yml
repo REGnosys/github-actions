@@ -63,6 +63,14 @@ inputs:
       Name of the uploaded artifact. An artifact name can be uploaded once per workflow run, so
       each owasp/scan step in a workflow needs its own (a backend and an npm scan, say).
     default: CVE Scan Report
+outputs:
+  oss-index-outcome:
+    description: >-
+      failure when OSS Index could not be reached or refused the request, so the scan has none of
+      its findings (the scan itself still passes unless something else fails it); success
+      otherwise, including when OSS Index did not run. List it in owasp/summarise's steps so an
+      outage is reported.
+    value: ${{ steps.scan.outputs.oss-index-outcome }}
 runs:
   using: composite
   steps:

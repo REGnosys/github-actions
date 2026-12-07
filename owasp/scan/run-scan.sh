@@ -18,7 +18,9 @@
 # Paths are resolved as owasp/common.sh says, apart from those inside EXTRA_ARGS (-s settings.xml),
 # which Maven reads from WORKING_DIRECTORY. Optional: MVN, the Maven command (default mvn), and
 # GITHUB_WORKSPACE, the repository root (default the current directory). Writes report-directory,
-# the resolved OUTPUT_DIRECTORY, to $GITHUB_OUTPUT when that is set, for the upload.
+# the resolved OUTPUT_DIRECTORY, to $GITHUB_OUTPUT when that is set, for the upload, and
+# oss-index-outcome: failure when Maven's log shows OSS Index failed, success otherwise (OSS Index
+# off included).
 #
 # A value it cannot use stops it with exit status 2 before Maven runs, rather than being ignored:
 # a goal other than aggregate or check, a boolean other than true or false, a threshold outside
@@ -28,8 +30,6 @@ set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=../common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
-
-fail() { echo "::error::$1" >&2; exit 2; }
 
 : "${NAME:?set NAME to the project name the report shows}" "${GOAL:?}" "${WORKING_DIRECTORY:?}"
 : "${OUTPUT_DIRECTORY:?}" "${DATA_DIRECTORY:?}" "${FAIL_ON_CVSS:?}" "${NODE_AUDIT:?}" "${UPLOAD:?}"
@@ -73,7 +73,10 @@ args=(
 suppression_files="$(resolve_paths "$SUPPRESSION_FILES")"
 if [ -n "$suppression_files" ]; then args+=("-DsuppressionFiles=$suppression_files"); fi
 if [ "$oss_index_enabled" = true ]; then
-  args+=(-DossIndexAnalyzerEnabled=true "-DossIndexUsername=$OSS_INDEX_USERNAME" "-DossIndexPassword=$OSS_INDEX_TOKEN")
+  # An OSS Index outage warns rather than failing every scan that day; -DossIndexWarnOnlyOnRemoteErrors=false
+  # in EXTRA_ARGS, which comes later, wins.
+  args+=(-DossIndexAnalyzerEnabled=true "-DossIndexUsername=$OSS_INDEX_USERNAME" "-DossIndexPassword=$OSS_INDEX_TOKEN"
+    -DossIndexWarnOnlyOnRemoteErrors=true)
 else
   args+=(-DossIndexAnalyzerEnabled=false)
 fi
@@ -91,4 +94,23 @@ cd "$(resolve_path "$WORKING_DIRECTORY")"
 printf '%s' "$MVN"; for a in "${args[@]}"; do
   case "$a" in -DossIndexPassword=*) printf ' %s' "-DossIndexPassword=***" ;; *) printf ' %q' "$a" ;; esac
 done; echo
-exec "$MVN" "${args[@]}"
+if [ "$oss_index_enabled" = false ]; then
+  output oss-index-outcome success >/dev/null
+  exec "$MVN" "${args[@]}"
+fi
+# With OSS Index on, Maven's log is kept to tell whether OSS Index failed: with
+# ossIndexWarnOnlyOnRemoteErrors the scan goes on and passes without its findings, so the log is the
+# only sign. dependency-check (12.2.2, checked by running it) starts each such warning with
+# "Sonatype OSS Index / Guide": "had unknown error" when it cannot be reached, "has invalid
+# credentials", "socket timeout"; a later version that words them otherwise needs this updated.
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+# With pipefail, the pipeline's status is Maven's when Maven fails, since tee does not.
+if "$MVN" "${args[@]}" 2>&1 | tee "$log"; then status=0; else status=$?; fi
+if grep -qE "Sonatype OSS Index / Guide|Failed to fetch component-report" "$log"; then
+  echo "::warning::OSS Index failed during the $NAME scan, so the scan has none of its findings (see the log above)."
+  output oss-index-outcome failure >/dev/null
+else
+  output oss-index-outcome success >/dev/null
+fi
+exit "$status"

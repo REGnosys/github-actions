@@ -1,0 +1,48 @@
+name: OWASP dependency-check run summary
+description: >-
+  Says what a CVE scan run found, from each step's outcome rather than job.status (which reads
+  success after an NVD update that failed under continue-on-error, and cannot say which step
+  failed): a status, and on a failure one sentence per problem, for slack-notify's status and
+  details. Each problem is also printed as a warning. Give the step if !cancelled(), so it runs
+  after a failed step.
+inputs:
+  nvd-data:
+    description: The owasp/nvd-data step's outcome (steps.<id>.outcome), or its job's result (needs.<job>.result).
+    required: true
+  nvd-update:
+    description: owasp/nvd-data's update-outcome output. May be empty when nvd-data is not success.
+    default: ''
+  scans:
+    description: >-
+      One line per owasp/scan step, "name: outcome", in the order to report them, with the outcome
+      an expression giving the step's outcome, as in the README's example. The name is what the
+      report calls the scan.
+    required: true
+  steps:
+    description: >-
+      One line per other step that must succeed for the scans to be trusted, "description:
+      outcome", where the description starts a sentence: "The backend build", "Staging the npm
+      scan", "The report upload".
+    default: ''
+  job-status:
+    description: job.status, so a failed step none of the above names is still reported. Empty to leave that out.
+    default: ''
+outputs:
+  status:
+    description: success, or failure when any problem was found.
+    value: ${{ steps.summarise.outputs.status }}
+  details:
+    description: The problems, as sentences; empty on a success.
+    value: ${{ steps.summarise.outputs.details }}
+runs:
+  using: composite
+  steps:
+    - id: summarise
+      shell: bash
+      env:
+        NVD_DATA: ${{ inputs.nvd-data }}
+        NVD_UPDATE: ${{ inputs.nvd-update }}
+        SCANS: ${{ inputs.scans }}
+        STEPS: ${{ inputs.steps }}
+        JOB_STATUS: ${{ inputs.job-status }}
+      run: bash "$GITHUB_ACTION_PATH/summarise.sh"

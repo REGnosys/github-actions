@@ -24,8 +24,6 @@ set -euo pipefail
 : "${DATA_DIRECTORY:?}"
 data="$(resolve_path "$DATA_DIRECTORY")"
 
-output() { if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >>"$GITHUB_OUTPUT"; fi; echo "$1=$2"; }
-
 # The checksum of every file's content, so a database file rewritten in the same second, or to the
 # same size, still changes it.
 fingerprint() {

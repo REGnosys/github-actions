@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# common.sh - what owasp/scan's run-scan.sh and owasp/nvd-data's nvd-data.sh share: how a path input
-# is resolved, how a list input is split, and which version an empty plugin-version means.
+# common.sh - what the owasp scripts share: how a path input is resolved, how a list input is
+# split, which version an empty plugin-version means, and how they stop and write outputs.
 # Sourced by bash, not run.
 
 OWASP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +18,18 @@ resolve_path() {
   esac
 }
 
+# fail <message> - stops the script with the message as an error, exit status 2: a value it cannot use.
+fail() { echo "::error::$1" >&2; exit 2; }
+
+# output <name> <value> - prints name=value, and writes it to $GITHUB_OUTPUT when that is set.
+output() { if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1=$2" >>"$GITHUB_OUTPUT"; fi; echo "$1=$2"; }
+
+# trim <text> - prints the text without leading and trailing blanks.
+trim() {
+  local s="${1#"${1%%[![:space:]]*}"}"
+  printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
+
 # resolve_paths <list> - prints each path in the list, resolved, comma-separated. Paths are
 # separated by commas or newlines, as a YAML | block writes a list; each is trimmed, and empty
 # ones are dropped.
@@ -25,8 +37,7 @@ resolve_paths() {
   local out="" item
   # shellcheck disable=SC2020 # both commas and carriage returns become newlines
   while IFS= read -r item || [ -n "$item" ]; do
-    item="${item#"${item%%[![:space:]]*}"}"
-    item="${item%"${item##*[![:space:]]}"}"
+    item="$(trim "$item")"
     [ -n "$item" ] || continue
     out="${out:+$out,}$(resolve_path "$item")"
   done < <(printf '%s' "$1" | tr ',\r' '\n\n')

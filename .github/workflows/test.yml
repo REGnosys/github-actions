@@ -24,6 +24,7 @@ jobs:
           sh base-image-scan/scan-base-images.test.sh
           bash owasp/scan/run-scan.test.sh
           bash owasp/nvd-data/nvd-data.test.sh
+          bash owasp/summarise/summarise.test.sh
 
   # Runs owasp/scan as a caller would, with a stub Maven that writes a report and fails as a scan
   # with a finding does: the step must fail, and the report must still upload (checked by the
@@ -45,8 +46,10 @@ jobs:
           report-name: owasp-scan-test
       - env:
           STEP_OUTCOME: ${{ steps.scan.outcome }}
+          OSS_INDEX_OUTCOME: ${{ steps.scan.outputs.oss-index-outcome }}
         run: |
           test "$STEP_OUTCOME" = failure || { echo "::error::expected the scan to fail, got $STEP_OUTCOME"; exit 1; }
+          test "$OSS_INDEX_OUTCOME" = success || { echo "::error::with OSS Index off, expected oss-index-outcome success, got '$OSS_INDEX_OUTCOME'"; exit 1; }
           grep -qx "org.owasp:dependency-check-maven:$(cat owasp/dependency-check-version):aggregate" reports/args.txt
           grep -qx -- "-DsuppressionFiles=$GITHUB_WORKSPACE/allow-list.xml" reports/args.txt
           grep -qx -- "-DnodeAuditAnalyzerEnabled=true" reports/args.txt
@@ -79,14 +82,62 @@ jobs:
         with:
           nvd-api-key: ''
           data-directory: test-nvd-data
+      # Saves on a pull request too, so a change to the save path is tested before it merges. Its
+      # own data directory gives it a cache of its own.
+      - id: saved
+        uses: ./owasp/nvd-data
+        with:
+          nvd-api-key: test-key
+          data-directory: test-nvd-data-saved
+          save: 'true'
+      - id: bad-save
+        uses: ./owasp/nvd-data
+        continue-on-error: true
+        with:
+          nvd-api-key: test-key
+          data-directory: test-nvd-data
+          save: maybe
       - env:
           UPDATED: ${{ steps.updated.outputs.update-outcome }}
           NO_KEY: ${{ steps.no-key.outputs.update-outcome }}
+          BAD_SAVE: ${{ steps.bad-save.outcome }}
+          SAVED: ${{ steps.saved.outputs.update-outcome }}
         run: |
+          test "$BAD_SAVE" = failure || { echo "::error::save: maybe should fail, got '$BAD_SAVE'"; exit 1; }
           test "$UPDATED" = success || { echo "::error::expected success, got '$UPDATED'"; exit 1; }
+          test "$SAVED" = success || { echo "::error::expected the saving run's update to succeed, got '$SAVED'"; exit 1; }
           test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
           grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"
-          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 1
+          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 2
+
+  # Runs owasp/summarise as a caller would, after a build step that failed under
+  # continue-on-error, with multi-line scans and steps.
+  owasp-summarise:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v7
+      - id: build
+        continue-on-error: true
+        run: exit 1
+      - id: summary
+        if: ${{ !cancelled() }}
+        uses: ./owasp/summarise
+        with:
+          nvd-data: success
+          nvd-update: failure
+          scans: |
+            backend: skipped
+            npm: success
+          steps: |
+            The backend build: ${{ steps.build.outcome }}
+          job-status: ${{ job.status }}
+      - env:
+          STATUS: ${{ steps.summary.outputs.status }}
+          DETAILS: ${{ steps.summary.outputs.details }}
+        run: |
+          test "$STATUS" = failure || { echo "::error::expected failure, got '$STATUS'"; exit 1; }
+          want="The NVD data update did not complete. The backend build failed (see its log). The backend scan did not run."
+          test "$DETAILS" = "$want" || { echo "::error::expected '$want', got '$DETAILS'"; exit 1; }
 
   # Runs the action as a caller would, on an image with fixable CVEs: the scan must fail with the
   # right outcome, and the report must still upload (checked by the next job).
