@@ -80,10 +80,19 @@ jobs:
         with:
           nvd-api-key: ''
           data-directory: test-nvd-data
+      - id: bad-save
+        uses: ./owasp/nvd-data
+        continue-on-error: true
+        with:
+          nvd-api-key: test-key
+          data-directory: test-nvd-data
+          save: maybe
       - env:
           UPDATED: ${{ steps.updated.outputs.update-outcome }}
           NO_KEY: ${{ steps.no-key.outputs.update-outcome }}
+          BAD_SAVE: ${{ steps.bad-save.outcome }}
         run: |
+          test "$BAD_SAVE" = failure || { echo "::error::save: maybe should fail, got '$BAD_SAVE'"; exit 1; }
           test "$UPDATED" = success || { echo "::error::expected success, got '$UPDATED'"; exit 1; }
           test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
           grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"

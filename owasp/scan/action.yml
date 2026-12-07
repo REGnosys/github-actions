@@ -46,12 +46,6 @@ inputs:
   oss-index-token:
     description: OSS Index token, usually secrets.OSS_INDEX_TOKEN.
     default: ''
-  fail-on-oss-index-error:
-    description: >-
-      true to fail the scan when OSS Index cannot be reached or refuses a request. false (the
-      default): the scan logs a warning and goes on without OSS Index's findings, so an OSS Index
-      outage does not fail every scan that day.
-    default: 'false'
   node-audit:
     description: true to run the npm audit analyzer over package-lock.json files.
     default: 'false'
@@ -88,7 +82,6 @@ runs:
         RUN_HAS_NO_SECRETS: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || (github.actor == 'dependabot[bot]' && (github.event_name == 'pull_request' || github.event_name == 'push')) }}
         OSS_INDEX_USERNAME: ${{ inputs.oss-index-username }}
         OSS_INDEX_TOKEN: ${{ inputs.oss-index-token }}
-        FAIL_ON_OSS_INDEX_ERROR: ${{ inputs.fail-on-oss-index-error }}
         NODE_AUDIT: ${{ inputs.node-audit }}
         SCAN_DIRECTORIES: ${{ inputs.scan-directories }}
         EXTRA_ARGS: ${{ inputs.extra-args }}

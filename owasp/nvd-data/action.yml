@@ -24,14 +24,12 @@ inputs:
   extra-args:
     description: Further Maven arguments for the update, such as -s settings.xml or proxy settings, split on spaces and newlines.
     default: ''
-  save-branch:
+  save:
     description: >-
-      Which runs save the updated data: default-branch (the default), runs on the repository's
-      default branch, scheduled runs included; a branch name, runs on that branch; or any, every
-      run. A pull request's run never matches a branch. Each branch has its own cache, which every
-      other branch can read from the default branch's, so a pull request that saved would add
-      another copy (over 100 MB) the repository's other runs never read.
-    default: default-branch
+      true to save the updated data, false to only restore and update it. The default saves on a
+      scheduled run or a run on the repository's default branch, whose cache every other branch
+      reads; for a release branch's own copy, pass an expression such as github.ref_name == '11.x.x'.
+    default: ${{ github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch }}
 outputs:
   update-outcome:
     description: success, or failure when the update failed or ran out of time.
@@ -41,7 +39,11 @@ runs:
   steps:
     - id: date
       shell: bash
-      run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      env:
+        SAVE: ${{ inputs.save }}
+      run: |
+        case "$SAVE" in true | false) ;; *) echo "::error::save must be true or false, not '$SAVE'"; exit 2 ;; esac
+        echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
     # Restore and save apart: the scan after this is expected to fail on a finding, and the
     # combined actions/cache would then skip the save. The prefix finds the newest data, a partial
@@ -53,7 +55,9 @@ runs:
         key: nvd-data-${{ steps.date.outputs.date }}
         restore-keys: nvd-data-
 
+    # Only a run that saves needs to know whether the update changed the data.
     - id: before
+      if: inputs.save == 'true'
       shell: bash
       env:
         DATA_DIRECTORY: ${{ inputs.data-directory }}
@@ -78,7 +82,7 @@ runs:
     # always(): an update that failed, timed out or was cancelled may still have downloaded data
     # worth keeping.
     - id: decide
-      if: always()
+      if: always() && inputs.save == 'true'
       shell: bash
       env:
         DATA_DIRECTORY: ${{ inputs.data-directory }}

@@ -94,15 +94,15 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
 
 `steps.nvd.outputs.update-outcome` is `failure` when the update did not complete, so the scan ran
 on the data from an earlier run; `owasp/summarise` then reports it, so Slack does not post a plain
-pass. The NVD data is saved from runs on the default branch only (`save-branch`), since every other
-branch, a pull request's included, can read the default branch's cache.
+pass. The NVD data is saved only by scheduled runs and runs on the default branch (the `save`
+input), since every other branch, a pull request's included, reads the default branch's cache.
 
 `owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
 stops, so a secret that is not shared with the repository fails the scan instead of quietly
 scanning without OSS Index; the `oss-index` input's description lists the runs GitHub gives no
 secrets, which scan without it, with a notice. Set `oss-index: 'false'` to scan without OSS
 Index on purpose. An OSS Index outage only warns, and the scan goes on without OSS Index's
-findings; set `fail-on-oss-index-error: 'true'` to fail instead.
+findings; `extra-args: -DossIndexWarnOnlyOnRemoteErrors=false` fails it instead.
 
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,

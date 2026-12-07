@@ -10,8 +10,7 @@
 # What each input means, and its default, is in owasp/scan's action.yml, which passes each one as
 # an environment variable of the same name in upper case (NAME, GOAL, WORKING_DIRECTORY,
 # SUPPRESSION_FILES, OUTPUT_DIRECTORY, DATA_DIRECTORY, PLUGIN_VERSION, FAIL_ON_CVSS, OSS_INDEX,
-# OSS_INDEX_USERNAME, OSS_INDEX_TOKEN, FAIL_ON_OSS_INDEX_ERROR, NODE_AUDIT, SCAN_DIRECTORIES,
-# EXTRA_ARGS, UPLOAD). It also
+# OSS_INDEX_USERNAME, OSS_INDEX_TOKEN, NODE_AUDIT, SCAN_DIRECTORIES, EXTRA_ARGS, UPLOAD). It also
 # passes RUN_HAS_NO_SECRETS, true or false, which it works out from the run (see oss-index there).
 # Every one must be set. SUPPRESSION_FILES, PLUGIN_VERSION, the two OSS Index credentials,
 # SCAN_DIRECTORIES and EXTRA_ARGS may be empty; the others may not.
@@ -30,11 +29,8 @@ set -euo pipefail
 # shellcheck source-path=SCRIPTDIR source=../common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
-fail() { echo "::error::$1" >&2; exit 2; }
-
 : "${NAME:?set NAME to the project name the report shows}" "${GOAL:?}" "${WORKING_DIRECTORY:?}"
 : "${OUTPUT_DIRECTORY:?}" "${DATA_DIRECTORY:?}" "${FAIL_ON_CVSS:?}" "${NODE_AUDIT:?}" "${UPLOAD:?}"
-: "${FAIL_ON_OSS_INDEX_ERROR:?}"
 : "${OSS_INDEX:?}" "${SUPPRESSION_FILES?}" "${PLUGIN_VERSION?}" "${OSS_INDEX_USERNAME?}"
 : "${OSS_INDEX_TOKEN?}" "${SCAN_DIRECTORIES?}" "${EXTRA_ARGS?}" "${RUN_HAS_NO_SECRETS:?}"
 MVN="${MVN:-mvn}"
@@ -42,7 +38,6 @@ MVN="${MVN:-mvn}"
 case "$GOAL" in aggregate | check) ;; *) fail "goal must be aggregate or check, not '$GOAL'" ;; esac
 case "$NODE_AUDIT" in true | false) ;; *) fail "node-audit must be true or false, not '$NODE_AUDIT'" ;; esac
 case "$UPLOAD" in true | false) ;; *) fail "upload must be true or false, not '$UPLOAD'" ;; esac
-case "$FAIL_ON_OSS_INDEX_ERROR" in true | false) ;; *) fail "fail-on-oss-index-error must be true or false, not '$FAIL_ON_OSS_INDEX_ERROR'" ;; esac
 case "$OSS_INDEX" in auto | true | false) ;; *) fail "oss-index must be auto, true or false, not '$OSS_INDEX'" ;; esac
 case "$RUN_HAS_NO_SECRETS" in true | false) ;; *) fail "RUN_HAS_NO_SECRETS must be true or false, not '$RUN_HAS_NO_SECRETS'" ;; esac
 [[ "$FAIL_ON_CVSS" =~ ^(([0-9]|10)(\.[0-9]+)?|11(\.0+)?)$ ]] || fail "fail-on-cvss must be a CVSS score from 0 to 11, not '$FAIL_ON_CVSS'"
@@ -76,8 +71,10 @@ args=(
 suppression_files="$(resolve_paths "$SUPPRESSION_FILES")"
 if [ -n "$suppression_files" ]; then args+=("-DsuppressionFiles=$suppression_files"); fi
 if [ "$oss_index_enabled" = true ]; then
-  args+=(-DossIndexAnalyzerEnabled=true "-DossIndexUsername=$OSS_INDEX_USERNAME" "-DossIndexPassword=$OSS_INDEX_TOKEN")
-  if [ "$FAIL_ON_OSS_INDEX_ERROR" = false ]; then args+=(-DossIndexWarnOnlyOnRemoteErrors=true); fi
+  # An OSS Index outage warns rather than failing every scan that day; -DossIndexWarnOnlyOnRemoteErrors=false
+  # in EXTRA_ARGS, which comes later, wins.
+  args+=(-DossIndexAnalyzerEnabled=true "-DossIndexUsername=$OSS_INDEX_USERNAME" "-DossIndexPassword=$OSS_INDEX_TOKEN"
+    -DossIndexWarnOnlyOnRemoteErrors=true)
 else
   args+=(-DossIndexAnalyzerEnabled=false)
 fi
