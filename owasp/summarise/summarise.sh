@@ -3,13 +3,11 @@
 # summarise.sh - what a CVE scan run found, for the owasp/summarise action: a status (success or
 # failure) and, on a failure, one sentence per problem, for slack-notify's status and details.
 #
-# Reads the step outcomes owasp/summarise's action.yml passes as NVD_DATA, NVD_UPDATE, SCANS, STEPS,
-# OSS_INDEX, BASE_IMAGE_SCAN, BASE_IMAGE_SCAN_OUTCOME and JOB_STATUS; what each means is in its
-# inputs. Each outcome is success, failure, cancelled or skipped. SCANS and STEPS hold one
-# "name: outcome" line each, OSS_INDEX one "scan name: oss-index-outcome" line each. Writes status
-# and, on a failure, details to $GITHUB_OUTPUT when that is set, prints each problem as a warning,
-# and exits 0 whatever the run found. A missing input stops it with exit status 1, and a value it cannot read
-# with exit status 2.
+# Reads each of owasp/summarise's inputs from the environment variable of the same name in upper
+# case, with - as _; what each holds is in its action.yml description. Writes status and, on a
+# failure, details to $GITHUB_OUTPUT when that is set, prints each problem as a warning and any
+# note as a notice, and exits 0 whatever the run found. A missing input stops it with exit status
+# 1, and a value it cannot read with exit status 2.
 
 set -euo pipefail
 
@@ -90,8 +88,9 @@ read_list steps "$STEPS" is_outcome "success, failure, cancelled or skipped"
 # The ${a[@]+...} form, because bash 3.2 (macOS) takes an empty array as unset under set -u.
 step_names=(${names[@]+"${names[@]}"}); step_outcomes=(${outcomes[@]+"${outcomes[@]}"})
 
-# scan_outcome <name> - prints the outcome scans gave the scan of that name, or nothing
-scan_outcome() {
+# outcome_of_scan <name> - prints the outcome the scans input gives the scan of that name, or
+# nothing when it names no such scan
+outcome_of_scan() {
   local i
   for i in "${!scan_names[@]}"; do
     if [ "${scan_names[$i]}" = "$1" ]; then printf '%s' "${scan_outcomes[$i]}"; return; fi
@@ -103,15 +102,16 @@ scan_outcome() {
 # an empty one there means the expression names the wrong step.
 is_oss_index_outcome() { case "$1" in success | failure | '') return 0 ;; *) return 1 ;; esac; }
 read_list oss-index "$OSS_INDEX" is_oss_index_outcome "success, failure or empty"
-oss_index_failed=(); oss_index_seen=" "
+oss_index_failed=()
 for i in ${names[@]+"${!names[@]}"}; do
-  outcome="$(scan_outcome "${names[$i]}")"
-  [ -n "$outcome" ] || fail "oss-index names '${names[$i]}', which is not a scan in scans"
-  case "$oss_index_seen" in *" ${names[$i]} |"*) fail "oss-index names '${names[$i]}' twice" ;; esac
-  oss_index_seen="$oss_index_seen${names[$i]} | "
+  scan_result="$(outcome_of_scan "${names[$i]}")"
+  [ -n "$scan_result" ] || fail "oss-index names '${names[$i]}', which is not a scan in scans"
+  for ((j = 0; j < i; j++)); do
+    [ "${names[$j]}" != "${names[$i]}" ] || fail "oss-index names '${names[$i]}' twice"
+  done
   case "${outcomes[$i]}" in
     failure) oss_index_failed+=("${names[$i]}") ;;
-    '') [ "$outcome" != success ] ||
+    '') [ "$scan_result" != success ] ||
       fail "oss-index '${names[$i]}' is empty, but its scan succeeded, which always sets oss-index-outcome: does the expression name that scan's step?" ;;
   esac
 done
@@ -182,10 +182,12 @@ if [ ${#problems[@]} -eq 0 ] && [ "$JOB_STATUS" = failure ]; then
   problems+=("A step failed (see the run log)")
 fi
 
-# A run that did not update says so, whatever it found, so a failure is read against older data.
+# A run that did not update says so when a scan ran, so a failure is read against older data.
 note=""
-if [ "$NVD_DATA" = success ] && [ "$NVD_UPDATE" = none ]; then
-  note="The $scan_word used saved NVD data, not updated by this run"
+ran=$((${#scan_names[@]} - ${#not_run[@]} - ${#cancelled[@]}))
+if [ "$NVD_DATA" = success ] && [ "$NVD_UPDATE" = none ] && [ "$ran" -gt 0 ]; then
+  if [ "$ran" -eq 1 ]; then note="The scan"; else note="The scans"; fi
+  note="$note used saved NVD data, not updated by this run"
   echo "::notice::$note."
 fi
 

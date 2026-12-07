@@ -123,14 +123,27 @@ expect "a failure on a run that did not update says the data was not updated" \
   '[ "$result" = failure ] && [ "$details" = "The scans used saved NVD data, not updated by this run. The ingest scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log)." ] && [ "$(warnings)" -eq 1 ]'
 summarise NVD_DATA=failure NVD_UPDATE=none
 expect "none is not said when the NVD data step failed" '[ "$details" = "The NVD data step failed (see its log)." ]'
+summarise NVD_UPDATE=none "SCANS=demo: skipped"
+expect "none is not said when no scan ran" '[ "$details" = "The demo scan did not run." ] && ! printf "%s" "$output" | grep -q "::notice::"'
+
+# Scan names that end in another's are different scans, not one named twice.
+summarise "SCANS=api engine: success"$'\n'"engine: success" "OSS_INDEX=api engine: success"$'\n'"engine: failure"
+expect "oss-index tells 'api engine' and 'engine' apart" \
+  '[ $status -eq 0 ] && [ "$details" = "OSS Index failed during the engine scan, so it has none of OSS Index'"'"'s findings (see its log)." ]'
+summarise NVD_DATA=failure "SCANS=demo: failure" "OSS_INDEX=demo: failure"
+expect "an OSS Index failure is still reported when the NVD data step failed" \
+  '[ "$details" = "The NVD data step failed (see its log). The demo scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log). OSS Index failed during the demo scan, so it has none of OSS Index'"'"'s findings (see its log)." ]'
+summarise NVD_DATA=skipped NVD_UPDATE= "SCANS=demo: skipped" "OSS_INDEX=demo: "
+expect "with every scan skipped, oss-index adds nothing to nothing was scanned" \
+  '[ "$details" = "The NVD data step did not run, so nothing was scanned (see the run log)." ]'
 
 # A value it cannot read stops it, rather than being reported as a pass. One row per case:
-# scans|oss-index|base image scan|its outcome output|message.
+# scans|oss-index|base image scan|its outcome output|message, which names the rule.
 # shellcheck disable=SC2034 # message is read by the check
 while IFS='|' read -r scans oss base base_outcome message; do
   [ -n "$scans" ] || continue
   summarise SCANS="$scans" OSS_INDEX="${oss//;/$'\n'}" BASE_IMAGE_SCAN="$base" BASE_IMAGE_SCAN_OUTCOME="$base_outcome"
-  expect "oss-index '$oss', base image $base/$base_outcome stops it" \
+  expect "stops with \"$message\" (oss-index '$oss', base image $base/$base_outcome)" \
     '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "$message" && [ -z "$result" ]'
 done <<'CASES'
 demo: success|demo: |||oss-index 'demo' is empty, but its scan succeeded
