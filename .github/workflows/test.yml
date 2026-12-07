@@ -90,6 +90,14 @@ jobs:
           nvd-api-key: test-key
           data-directory: test-nvd-data-saved
           save: 'true'
+      # A run that does not save hands its data to the owasp-load-nvd-data job as an artifact.
+      - id: handed-off
+        uses: ./owasp/nvd-data
+        with:
+          nvd-api-key: test-key
+          data-directory: test-nvd-data-hand-off
+          save: 'false'
+          hand-off-artifact: nvd-data-hand-off-test
       - id: bad-save
         uses: ./owasp/nvd-data
         continue-on-error: true
@@ -107,8 +115,42 @@ jobs:
           test "$UPDATED" = success || { echo "::error::expected success, got '$UPDATED'"; exit 1; }
           test "$SAVED" = success || { echo "::error::expected the saving run's update to succeed, got '$SAVED'"; exit 1; }
           test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
-          grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data" "$RUNNER_TEMP/mvn-calls"
-          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 2
+          grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data " "$RUNNER_TEMP/mvn-calls"
+          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 3
+
+  # Loads, in a job of its own, the data the owasp-nvd-data job handed off, then the copy it saved,
+  # and fails when there is neither.
+  owasp-load-nvd-data:
+    needs: owasp-nvd-data
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@v7
+      - id: handed-off
+        uses: ./owasp/load-nvd-data
+        with:
+          data-directory: test-nvd-data-hand-off
+          hand-off-artifact: nvd-data-hand-off-test
+      - id: cached
+        uses: ./owasp/load-nvd-data
+        with:
+          data-directory: test-nvd-data-saved
+      - id: none
+        uses: ./owasp/load-nvd-data
+        continue-on-error: true
+        with:
+          data-directory: test-nvd-data-never-saved
+          hand-off-artifact: nvd-data-never-uploaded
+      - env:
+          HANDED_OFF: ${{ steps.handed-off.outputs.source }}
+          CACHED: ${{ steps.cached.outputs.source }}
+          NONE: ${{ steps.none.outcome }}
+        run: |
+          test "$HANDED_OFF" = artifact || { echo "::error::expected the hand-off artifact, got '$HANDED_OFF'"; exit 1; }
+          test "$(cat test-nvd-data-hand-off/updated-by)" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ||
+            { echo "::error::the handed-off data is not this run's"; exit 1; }
+          test "$CACHED" = cache || { echo "::error::expected the cached copy, got '$CACHED'"; exit 1; }
+          test -s test-nvd-data-saved/updated-by || { echo "::error::the cached copy was not restored"; exit 1; }
+          test "$NONE" = failure || { echo "::error::with no data anywhere, expected failure, got '$NONE'"; exit 1; }
 
   # Runs owasp/summarise as a caller would, after a build step that failed under
   # continue-on-error, with multi-line scans and steps.
@@ -137,6 +179,32 @@ jobs:
         run: |
           test "$STATUS" = failure || { echo "::error::expected failure, got '$STATUS'"; exit 1; }
           want="The NVD data update did not complete. The backend build failed (see its log). The backend scan did not run."
+          test "$DETAILS" = "$want" || { echo "::error::expected '$want', got '$DETAILS'"; exit 1; }
+      # The new inputs, as a caller passes them: an empty oss-index-outcome from a scan that stopped
+      # before Maven ran, and the base image scan's outcome output.
+      - id: stopped-early
+        continue-on-error: true
+        run: exit 1
+      - id: with-base-image
+        if: ${{ !cancelled() }}
+        uses: ./owasp/summarise
+        with:
+          nvd-data: success
+          nvd-update: success
+          scans: |
+            backend: ${{ steps.stopped-early.outcome }}
+            npm: success
+          oss-index: |
+            backend: ${{ steps.stopped-early.outputs.oss-index-outcome }}
+            npm: failure
+          base-image-scan: failure
+          base-image-scan-outcome: fixable CVEs
+      - env:
+          STATUS: ${{ steps.with-base-image.outputs.status }}
+          DETAILS: ${{ steps.with-base-image.outputs.details }}
+        run: |
+          test "$STATUS" = failure || { echo "::error::expected failure, got '$STATUS'"; exit 1; }
+          want="The backend scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log). OSS Index failed during the npm scan, so it has none of OSS Index's findings (see its log). The base image scan failed: fixable CVEs (see its reports)."
           test "$DETAILS" = "$want" || { echo "::error::expected '$want', got '$DETAILS'"; exit 1; }
 
   # Runs the action as a caller would, on an image with fixable CVEs: the scan must fail with the

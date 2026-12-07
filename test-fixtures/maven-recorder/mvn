@@ -1,4 +1,13 @@
 #!/bin/sh
 # A stand-in for Maven in the owasp-nvd-data test in test.yml: it records each call in
-# $RUNNER_TEMP/mvn-calls and succeeds, as an update does.
+# $RUNNER_TEMP/mvn-calls and succeeds, as an update does, writing which run updated the data into
+# the -DdataDirectory it is given, so a later job can tell this run's data from a cached copy.
 echo "mvn $*" >>"$RUNNER_TEMP/mvn-calls"
+for arg in "$@"; do
+  case "$arg" in
+    -DdataDirectory=*)
+      mkdir -p "${arg#-DdataDirectory=}"
+      echo "${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}" >"${arg#-DdataDirectory=}/updated-by"
+      ;;
+  esac
+done
