@@ -66,9 +66,10 @@ inputs:
 outputs:
   oss-index-outcome:
     description: >-
-      success when OSS Index answered, failure when it could not be reached or refused a request
-      (the scan then goes on without its findings, with a warning), skipped when it did not run.
-      List it in owasp/summarise's steps so an outage is reported.
+      failure when OSS Index could not be reached or refused the request, so the scan has none of
+      its findings (the scan itself still passes unless something else fails it); success
+      otherwise, including when OSS Index did not run. List it in owasp/summarise's steps so an
+      outage is reported.
     value: ${{ steps.scan.outputs.oss-index-outcome }}
 runs:
   using: composite

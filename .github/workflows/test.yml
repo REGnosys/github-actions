@@ -46,8 +46,10 @@ jobs:
           report-name: owasp-scan-test
       - env:
           STEP_OUTCOME: ${{ steps.scan.outcome }}
+          OSS_INDEX_OUTCOME: ${{ steps.scan.outputs.oss-index-outcome }}
         run: |
           test "$STEP_OUTCOME" = failure || { echo "::error::expected the scan to fail, got $STEP_OUTCOME"; exit 1; }
+          test "$OSS_INDEX_OUTCOME" = success || { echo "::error::with OSS Index off, expected oss-index-outcome success, got '$OSS_INDEX_OUTCOME'"; exit 1; }
           grep -qx "org.owasp:dependency-check-maven:$(cat owasp/dependency-check-version):aggregate" reports/args.txt
           grep -qx -- "-DsuppressionFiles=$GITHUB_WORKSPACE/allow-list.xml" reports/args.txt
           grep -qx -- "-DnodeAuditAnalyzerEnabled=true" reports/args.txt

@@ -83,7 +83,7 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
             my-project: ${{ steps.scan.outcome }}
           steps: |
             The build: ${{ steps.build.outcome }}
-            OSS Index: ${{ steps.scan.outputs.oss-index-outcome || 'skipped' }}
+            OSS Index: ${{ steps.scan.outputs.oss-index-outcome || 'success' }}
           job-status: ${{ job.status }}
       - if: ${{ !cancelled() && github.event_name == 'schedule' }}
         uses: REGnosys/github-actions/slack-notify@v2.1.0

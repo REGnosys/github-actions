@@ -73,7 +73,7 @@ arg_count() { printf '%s\n' "$args" | grep -c .; }
 scan
 expect "with the default inputs and oss-index false: the version in dependency-check-version, aggregate, the shared flags, paths from the repository root, OSS Index off" \
   '[ $status -eq 0 ] && has_arg "org.owasp:dependency-check-maven:$VERSION:aggregate" && has_arg "-Dname=demo" && has_arg "-DdataDirectory=$ROOT/.dependency-check-data" && has_arg "-Dodc.outputDirectory=$ROOT/reports" && has_arg "-DautoUpdate=false" && has_arg "-Dformats=HTML" && has_arg "-DfailBuildOnCVSS=7" && has_arg "-DnodeAuditAnalyzerEnabled=false" && has_arg "-DossIndexAnalyzerEnabled=false" && lacks_arg "suppressionFiles" && lacks_arg "scanDirectory" && [ "$(arg_count)" -eq 10 ]'
-expect "the resolved report directory is written for the upload" 'printf "%s\n" "$outputs" | grep -qx "report-directory=$ROOT/reports"'
+expect "the resolved report directory is written for the upload" 'printf "%s\n" "$outputs" | grep -qxF "report-directory=$ROOT/reports"'
 
 scan GOAL=check PLUGIN_VERSION=12.3.0 FAIL_ON_CVSS=9.5 WORKING_DIRECTORY=sub DATA_DIRECTORY=nvd
 expect "goal, plugin version, threshold, data directory and working directory are applied" \
@@ -92,7 +92,7 @@ expect "a list written over several lines keeps every line" \
 
 scan DATA_DIRECTORY="~/nvd" OUTPUT_DIRECTORY="~/reports" SUPPRESSION_FILES="~/allow-list.xml"
 expect "a ~ path is from the home directory, as actions/cache and the upload read it" \
-  'has_arg "-DdataDirectory=$FAKE_HOME/nvd" && has_arg "-Dodc.outputDirectory=$FAKE_HOME/reports" && has_arg "-DsuppressionFiles=$FAKE_HOME/allow-list.xml" && printf "%s\n" "$outputs" | grep -qx "report-directory=$FAKE_HOME/reports"'
+  'has_arg "-DdataDirectory=$FAKE_HOME/nvd" && has_arg "-Dodc.outputDirectory=$FAKE_HOME/reports" && has_arg "-DsuppressionFiles=$FAKE_HOME/allow-list.xml" && printf "%s\n" "$outputs" | grep -qxF "report-directory=$FAKE_HOME/reports"'
 
 scan NODE_AUDIT=true OSS_INDEX=auto OSS_INDEX_USERNAME=user OSS_INDEX_TOKEN=s3cret
 expect "node audit and OSS Index credentials are passed, and the token is masked in the log" \
@@ -119,19 +119,28 @@ expect "a report an earlier scan left in the output directory is removed, other 
 scan STUB_EXIT=1
 expect "a failing scan fails with Maven's status" '[ $status -eq 1 ]'
 
-expect "with OSS Index off, oss-index-outcome is skipped" 'printf "%s\n" "$outputs" | grep -qx "oss-index-outcome=skipped"'
+scan
+expect "with OSS Index off, oss-index-outcome is success" 'printf "%s\n" "$outputs" | grep -qxF "oss-index-outcome=success"'
 
 ON=(OSS_INDEX=auto OSS_INDEX_USERNAME=user OSS_INDEX_TOKEN=s3cret)
-scan "${ON[@]}"
-expect "with OSS Index on and no error, oss-index-outcome is success" \
-  '[ $status -eq 0 ] && printf "%s\n" "$outputs" | grep -qx "oss-index-outcome=success" && ! logged "could not be reached"'
-for message in "[WARNING] Failed to fetch component-report for: pkg:maven/a/b@1" "[WARNING] Failed to establish socket to Sonatype OSS Index / Guide"; do
+scan "${ON[@]}" STUB_LOG="[INFO] Finished Sonatype OSS Index Analyzer (0 seconds)"
+expect "with OSS Index on and no error: oss-index-outcome success, Maven's output still in the log" \
+  '[ $status -eq 0 ] && printf "%s\n" "$outputs" | grep -qxF "oss-index-outcome=success" && logged "Finished Sonatype OSS Index Analyzer" && ! logged "OSS Index failed"'
+scan "${ON[@]}" STUB_LOG="[WARNING] Sonatype OSS Index is migrating to Sonatype Guide, but it looks like you're not yet using a Sonatype Guide personal access token."
+expect "the migration notice every run logs is not taken for a failure" 'printf "%s\n" "$outputs" | grep -qxF "oss-index-outcome=success"'
+# Lines dependency-check-maven 12.2.2 logged with ossIndexWarnOnlyOnRemoteErrors, run against an
+# OSS Index that refused the connection and one that refused the credentials.
+while IFS= read -r message; do
+  [ -n "$message" ] || continue
   scan "${ON[@]}" STUB_LOG="$message"
-  expect "OSS Index on, Maven logs '$message': oss-index-outcome failure, with a warning, the scan's status kept" \
-    '[ $status -eq 0 ] && printf "%s\n" "$outputs" | grep -qx "oss-index-outcome=failure" && logged "::warning::OSS Index could not be reached, so the demo scan"'
-done
-scan "${ON[@]}" STUB_EXIT=1 STUB_LOG="[WARNING] Failed to fetch component-report for: x"
-expect "OSS Index on and a finding: the scan still fails with Maven's status" '[ $status -eq 1 ] && printf "%s\n" "$outputs" | grep -qx "oss-index-outcome=failure"'
+  expect "OSS Index on, Maven logs '${message:0:60}': oss-index-outcome failure, with a warning, the scan's status kept" \
+    '[ $status -eq 0 ] && printf "%s\n" "$outputs" | grep -qxF "oss-index-outcome=failure" && logged "::warning::OSS Index failed during the demo scan"'
+done <<'MESSAGES'
+[WARNING] Sonatype OSS Index / Guide had unknown error. Download failed, error downloading 'http://127.0.0.1:9/api/v3/component-report'; Connect to http://127.0.0.1:9 failed: Connection refused
+[WARNING] Sonatype OSS Index / Guide has invalid credentials, disabling the analyzer.
+MESSAGES
+scan "${ON[@]}" STUB_EXIT=1 STUB_LOG="[WARNING] Sonatype OSS Index / Guide socket timeout"
+expect "OSS Index on, an error and a finding: the scan still fails with Maven's status" '[ $status -eq 1 ] && printf "%s\n" "$outputs" | grep -qxF "oss-index-outcome=failure"'
 
 for score in 0 10 11 11.0 6.5; do
   scan FAIL_ON_CVSS="$score"

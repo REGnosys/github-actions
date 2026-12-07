@@ -67,6 +67,8 @@ success|success|a: skipped;b: skipped||failure|The a and b scans did not run.
 success|success|a: cancelled;b: skipped||cancelled|The b scan did not run. The a scan was cancelled.
 success|success|a: cancelled;b: cancelled||cancelled|The a and b scans were cancelled.
 success|success|backend: success|OSS Index for the backend scan: failure|success|OSS Index for the backend scan failed (see its log).
+skipped||demo: failure||failure|The NVD data step did not run. The demo scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log).
+success|success|rosetta: bsp: failure||failure|The rosetta: bsp scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log).
 success|success|demo: success|The report upload: failure|failure|The report upload failed (see its log).
 success|success|demo: success|The base image scan: cancelled|success|The base image scan was cancelled.
 success|success|demo: success||failure|A step failed (see the run log).
@@ -77,9 +79,6 @@ expect "blank lines, spaces and carriage returns around names and outcomes are i
 
 summarise SCANS="rosetta-components (bsp): failure"
 expect "a scan name may hold spaces and brackets" '[ "$details" = "The rosetta-components (bsp) scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log)." ]'
-
-summarise NVD_DATA=failure NVD_UPDATE=
-expect "nvd-update may be empty when the NVD data step did not succeed" '[ $status -eq 0 ] && [ "$result" = failure ]'
 
 summarise JOB_STATUS=
 expect "an empty job-status adds no catch-all" '[ $status -eq 0 ] && [ "$result" = success ]'

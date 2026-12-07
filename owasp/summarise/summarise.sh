@@ -7,7 +7,8 @@
 # and JOB_STATUS; what each means is in its inputs. Each outcome is success, failure, cancelled or
 # skipped. SCANS and STEPS hold one "name: outcome" line each. Writes status and, on a failure,
 # details to $GITHUB_OUTPUT when that is set, prints each problem as a warning, and exits 0
-# whatever the run found. A value it cannot read stops it with exit status 2 instead.
+# whatever the run found. A missing input stops it with exit status 1, and a value it cannot read
+# with exit status 2.
 
 set -euo pipefail
 
@@ -39,8 +40,8 @@ read_list() {
   done <<<"$2"
 }
 
-# join <word>... - "a", "a and b", "a, b and c"
-join() {
+# english_list <word>... - prints the words as an English list: "a", "a and b", "a, b and c"
+english_list() {
   local out="$1"; shift
   while [ $# -gt 1 ]; do out="$out, $1"; shift; done
   if [ $# -eq 1 ]; then out="$out and $1"; fi
@@ -48,10 +49,20 @@ join() {
 }
 
 problems=()
+
+# add_scans <ending for one scan> <ending for several> [name]... - adds "The x scan <one>" or
+# "The x and y scans <several>" to problems, or nothing when no name is given
+add_scans() {
+  local one="$1" several="$2"; shift 2
+  if [ $# -eq 1 ]; then problems+=("The $1 scan $one")
+  elif [ $# -gt 1 ]; then problems+=("The $(english_list "$@") scans $several"); fi
+}
+
 read_list scans "$SCANS"
 [ ${#names[@]} -gt 0 ] || fail "scans needs at least one 'name: outcome' line"
 scan_names=("${names[@]}"); scan_outcomes=("${outcomes[@]}")
 read_list steps "$STEPS"
+# The ${a[@]+...} form, because bash 3.2 (macOS) takes an empty array as unset under set -u.
 step_names=(${names[@]+"${names[@]}"}); step_outcomes=(${outcomes[@]+"${outcomes[@]}"})
 
 failed=(); not_run=(); cancelled=()
@@ -62,22 +73,24 @@ for i in "${!scan_names[@]}"; do
     cancelled) cancelled+=("${scan_names[$i]}") ;;
   esac
 done
-if [ ${#scan_names[@]} -eq 1 ]; then scans=scan; else scans=scans; fi
+if [ ${#scan_names[@]} -eq 1 ]; then scan_word=scan; else scan_word=scans; fi
 
-# The NVD data step comes first, so when it did not run, nothing after it did either.
-if [ "$NVD_DATA" = skipped ]; then
+if [ "$NVD_DATA" = skipped ] && [ ${#not_run[@]} -eq ${#scan_names[@]} ]; then
+  # Nothing ran from the NVD data step on: an earlier step failed, which the run log shows.
   problems+=("The NVD data step did not run, so nothing was scanned (see the run log)")
-elif [ "$NVD_DATA" = cancelled ]; then
-  problems+=("The NVD data step was cancelled")
-elif [ "$NVD_DATA" = failure ]; then
-  problems+=("The NVD data step failed (see its log)")
-elif [ "$NVD_UPDATE" != success ] && [ $((${#failed[@]} + ${#not_run[@]} + ${#cancelled[@]})) -eq 0 ]; then
-  problems+=("The NVD data update did not complete, so the $scans used older cached data")
-elif [ "$NVD_UPDATE" != success ]; then
-  problems+=("The NVD data update did not complete")
-fi
+else
+  if [ "$NVD_DATA" = skipped ]; then
+    problems+=("The NVD data step did not run")
+  elif [ "$NVD_DATA" = cancelled ]; then
+    problems+=("The NVD data step was cancelled")
+  elif [ "$NVD_DATA" = failure ]; then
+    problems+=("The NVD data step failed (see its log)")
+  elif [ "$NVD_UPDATE" != success ] && [ $((${#failed[@]} + ${#not_run[@]} + ${#cancelled[@]})) -eq 0 ]; then
+    problems+=("The NVD data update did not complete, so the $scan_word used older cached data")
+  elif [ "$NVD_UPDATE" != success ]; then
+    problems+=("The NVD data update did not complete")
+  fi
 
-if [ "$NVD_DATA" != skipped ]; then
   for i in "${!step_names[@]}"; do
     case "${step_outcomes[$i]}" in
       failure) problems+=("${step_names[$i]} failed (see its log)") ;;
@@ -85,15 +98,11 @@ if [ "$NVD_DATA" != skipped ]; then
       cancelled) problems+=("${step_names[$i]} was cancelled") ;;
     esac
   done
-  if [ ${#failed[@]} -eq 1 ]; then
-    problems+=("The ${failed[0]} scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log)")
-  elif [ ${#failed[@]} -gt 1 ]; then
-    problems+=("The $(join "${failed[@]}") scans failed: a finding at or above the CVSS threshold (see their reports), or they could not run (see their logs)")
-  fi
-  if [ ${#not_run[@]} -eq 1 ]; then problems+=("The ${not_run[0]} scan did not run")
-  elif [ ${#not_run[@]} -gt 1 ]; then problems+=("The $(join "${not_run[@]}") scans did not run"); fi
-  if [ ${#cancelled[@]} -eq 1 ]; then problems+=("The ${cancelled[0]} scan was cancelled")
-  elif [ ${#cancelled[@]} -gt 1 ]; then problems+=("The $(join "${cancelled[@]}") scans were cancelled"); fi
+  add_scans "failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log)" \
+    "failed: a finding at or above the CVSS threshold (see their reports), or they could not run (see their logs)" \
+    ${failed[@]+"${failed[@]}"}
+  add_scans "did not run" "did not run" ${not_run[@]+"${not_run[@]}"}
+  add_scans "was cancelled" "were cancelled" ${cancelled[@]+"${cancelled[@]}"}
 fi
 
 # A step none of the above names failed.
