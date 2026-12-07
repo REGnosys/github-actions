@@ -106,15 +106,16 @@ fixable CVEs". It reports the base image scan even when the NVD data step did no
 
 When the scans run in jobs of their own, for a repository with several Maven projects, one job
 updates the NVD data and saves it, and each scan job restores the saved copy with
-`owasp/restore-nvd-data`. A pull request can leave the update to its base branch, whose scheduled
-runs save it, and scan that branch's saved copy: give `owasp/summarise` `nvd-update: none` on those
-runs, so it neither fails them for a missing update nor implies one ran. A failure's details then
+`owasp/restore-nvd-data`. The scan jobs see the update only through the cache, so the update job
+runs only where `owasp/nvd-data` saves: scheduled runs and the default branch. Every other run,
+a pull request's included, scans the copy those saved: give `owasp/summarise` `nvd-update: none`
+there, so it neither fails the run for a missing update nor implies one ran. A failure's details then
 start "The scan used saved NVD data, not updated by this run".
 
 ```yaml
 jobs:
   nvd-update:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     outputs:
       update-outcome: ${{ steps.nvd.outputs.update-outcome }}
@@ -126,8 +127,7 @@ jobs:
 
   scan:
     needs: nvd-update
-    # Also after the update job was skipped (a pull request) or failed: the scans then use the
-    # last saved copy.
+    # Also after the update job was skipped or failed: the scans then use the last saved copy.
     if: ${{ !cancelled() }}
     strategy:
       matrix:
@@ -135,6 +135,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Set up Java and build the project here, as in the first example.
       - id: nvd
         uses: REGnosys/github-actions/owasp/restore-nvd-data@v2.2.0
       - id: scan
@@ -148,7 +149,7 @@ jobs:
         uses: REGnosys/github-actions/owasp/summarise@v2.2.0
         with:
           nvd-data: ${{ steps.nvd.outcome }}
-          nvd-update: ${{ github.event_name == 'pull_request' && 'none' || needs.nvd-update.outputs.update-outcome || 'failure' }}
+          nvd-update: ${{ needs.nvd-update.result == 'skipped' && 'none' || needs.nvd-update.outputs.update-outcome || 'failure' }}
           scans: |
             ${{ matrix.project }}: ${{ steps.scan.outcome }}
           oss-index: |
@@ -157,9 +158,9 @@ jobs:
 ```
 
 The `|| 'failure'` covers an update job that failed before reporting: the scans then used the last
-saved copy. The update job only reaches the scan jobs through the cache, so it must save on the
-runs it updates: the default does on scheduled runs and the default branch; a release branch that
-updates gives `save` its own expression, or uses `nvd-update: none` like a pull request.
+saved copy. A release branch that keeps a copy of its own adds itself to the update job's `if`, and
+gives `save` the same condition. `owasp/nvd-data` saves one complete copy a day, so a second update
+the same day is not saved, and its scans use the day's first copy.
 
 `owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
 stops, so a secret that is not shared with the repository fails the scan instead of quietly

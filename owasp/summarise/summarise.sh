@@ -7,9 +7,8 @@
 # OSS_INDEX, BASE_IMAGE_SCAN, BASE_IMAGE_SCAN_OUTCOME and JOB_STATUS; what each means is in its
 # inputs. Each outcome is success, failure, cancelled or skipped. SCANS and STEPS hold one
 # "name: outcome" line each, OSS_INDEX one "scan name: oss-index-outcome" line each. Writes status
-# and, on a failure,
-# details to $GITHUB_OUTPUT when that is set, prints each problem as a warning, and exits 0
-# whatever the run found. A missing input stops it with exit status 1, and a value it cannot read
+# and, on a failure, details to $GITHUB_OUTPUT when that is set, prints each problem as a warning,
+# and exits 0 whatever the run found. A missing input stops it with exit status 1, and a value it cannot read
 # with exit status 2.
 
 set -euo pipefail
@@ -104,10 +103,12 @@ scan_outcome() {
 # an empty one there means the expression names the wrong step.
 is_oss_index_outcome() { case "$1" in success | failure | '') return 0 ;; *) return 1 ;; esac; }
 read_list oss-index "$OSS_INDEX" is_oss_index_outcome "success, failure or empty"
-oss_index_failed=()
+oss_index_failed=(); oss_index_seen=" "
 for i in ${names[@]+"${!names[@]}"}; do
   outcome="$(scan_outcome "${names[$i]}")"
   [ -n "$outcome" ] || fail "oss-index names '${names[$i]}', which is not a scan in scans"
+  case "$oss_index_seen" in *" ${names[$i]} |"*) fail "oss-index names '${names[$i]}' twice" ;; esac
+  oss_index_seen="$oss_index_seen${names[$i]} | "
   case "${outcomes[$i]}" in
     failure) oss_index_failed+=("${names[$i]}") ;;
     '') [ "$outcome" != success ] ||
@@ -127,7 +128,9 @@ if [ ${#scan_names[@]} -eq 1 ]; then scan_word=scan; else scan_word=scans; fi
 
 if [ "$NVD_DATA" = skipped ] && [ ${#not_run[@]} -eq ${#scan_names[@]} ]; then
   # Nothing ran from the NVD data step on: an earlier step failed, which the run log shows.
-  problems+=("The NVD data step did not run, so nothing was scanned (see the run log)")
+  # "nothing" would contradict a base image scan reported below.
+  if [ -n "$BASE_IMAGE_SCAN" ]; then scanned="no dependency scan ran"; else scanned="nothing was scanned"; fi
+  problems+=("The NVD data step did not run, so $scanned (see the run log)")
 else
   if [ "$NVD_DATA" = skipped ]; then
     problems+=("The NVD data step did not run")

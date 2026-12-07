@@ -110,7 +110,7 @@ success|demo: success||failure||The base image scan failed (see its log).
 success|demo: success||failure|clean|The base image scan failed (see its log).
 success|demo: success||skipped||The base image scan did not run.
 success|demo: success||cancelled||The base image scan was cancelled.
-skipped|demo: skipped|demo: |failure|fixable CVEs|The NVD data step did not run, so nothing was scanned (see the run log). The base image scan failed: fixable CVEs (see its reports).
+skipped|demo: skipped|demo: |failure|fixable CVEs|The NVD data step did not run, so no dependency scan ran (see the run log). The base image scan failed: fixable CVEs (see its reports).
 CASES
 
 # nvd-update none: a run that scanned a saved copy without updating it. It is not a problem, but a
@@ -138,6 +138,7 @@ demo: success|demo: maybe|||oss-index 'demo' must be success, failure or empty
 demo: success|other: success|||oss-index names 'other', which is not a scan in scans
 demo: success|demo|||each oss-index line must be
 demo: success|: failure|||each oss-index line needs a name
+demo: success|demo: failure;demo: success|||oss-index names 'demo' twice
 demo: success||done||base-image-scan must be empty, success, failure, cancelled or skipped
 demo: success|||fixable CVEs|base-image-scan-outcome needs base-image-scan
 demo: success||failure|stale images|base-image-scan-outcome must be clean, or

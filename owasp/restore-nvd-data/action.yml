@@ -2,7 +2,8 @@ name: OWASP dependency-check NVD data, restored without an update
 description: >-
   Restores the newest NVD data owasp/nvd-data saved to the cache, for a job that scans without
   updating it: a pull request that leaves the update to its base branch, or a scan job after a job
-  that updated and saved the data earlier in the run. Fails when no copy is saved, so the scan does
+  that updated the data earlier in the run, which reaches it only through a save. owasp/nvd-data
+  saves once a day, so a later update the same day is not saved and the scan gets the earlier copy. Fails when no copy is saved, so the scan does
   not run without data. Does not update or save the data.
 inputs:
   data-directory:
@@ -12,7 +13,9 @@ inputs:
     default: .dependency-check-data
 outputs:
   key:
-    description: The cache key of the copy restored, such as nvd-data-2026-12-07, whose date is the day it was saved.
+    description: >-
+      The cache key of the copy restored: nvd-data-2026-12-07 for a day's complete update, or
+      nvd-data-2026-12-07-partial for one that stopped part-way.
     value: ${{ steps.restore.outputs.cache-matched-key }}
 runs:
   using: composite
@@ -29,8 +32,8 @@ runs:
         key: nvd-data-${{ steps.date.outputs.date }}
         restore-keys: nvd-data-
 
-    # A notice, not a warning: on a run where an earlier job updated and saved the data, the copy
-    # restored is that update.
+    # A notice, not a warning: on a run where an earlier job saved its update, the copy restored is
+    # that update.
     - shell: bash
       env:
         KEY: ${{ steps.restore.outputs.cache-matched-key }}
