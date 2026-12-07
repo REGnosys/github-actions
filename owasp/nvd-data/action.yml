@@ -31,13 +31,6 @@ inputs:
       reads. For a release branch's own copy, set it to an expression comparing github.ref_name with
       that branch's name. (A description cannot hold an expression: GitHub evaluates it.)
     default: ${{ github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch }}
-  hand-off-artifact:
-    description: >-
-      For a workflow whose scans run in later jobs: a name to upload this run's data under as an
-      artifact kept for a day, which owasp/load-nvd-data given the same name downloads. Uploaded
-      whether or not the run saves, so those jobs scan this run's data either way. Empty to upload
-      nothing.
-    default: ''
 outputs:
   update-outcome:
     description: success, or failure when the update failed or ran out of time.
@@ -113,23 +106,3 @@ runs:
       with:
         path: ${{ inputs.data-directory }}
         key: ${{ steps.decide.outputs.partial-key }}
-
-    # The upload reads a path as it is, so the data directory is resolved as the cache reads it.
-    - id: path
-      if: always() && inputs.hand-off-artifact != ''
-      shell: bash
-      env:
-        DATA_DIRECTORY: ${{ inputs.data-directory }}
-      run: . "$GITHUB_ACTION_PATH/../common.sh" && output path "$(resolve_path "$DATA_DIRECTORY")"
-
-    # always(), as for the save: the later jobs scan whatever data this run has, part-way or not.
-    # overwrite, so a re-run of this job replaces its own upload. include-hidden-files, since the
-    # default data directory's name starts with a dot.
-    - if: always() && steps.path.outputs.path != ''
-      uses: actions/upload-artifact@v7
-      with:
-        name: ${{ inputs.hand-off-artifact }}
-        path: ${{ steps.path.outputs.path }}
-        retention-days: 1
-        overwrite: true
-        include-hidden-files: true

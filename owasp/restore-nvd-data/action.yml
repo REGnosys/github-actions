@@ -1,0 +1,42 @@
+name: OWASP dependency-check NVD data, restored without an update
+description: >-
+  Restores the newest NVD data owasp/nvd-data saved to the cache, for a job that scans without
+  updating it: a pull request that leaves the update to its base branch, or a scan job after a job
+  that updated and saved the data earlier in the run. Fails when no copy is saved, so the scan does
+  not run without data. Does not update or save the data.
+inputs:
+  data-directory:
+    description: >-
+      Where to put the NVD data: the same as owasp/nvd-data's and owasp/scan's. The cache only
+      finds a copy saved from the same path.
+    default: .dependency-check-data
+outputs:
+  key:
+    description: The cache key of the copy restored, such as nvd-data-2026-12-07, whose date is the day it was saved.
+    value: ${{ steps.restore.outputs.cache-matched-key }}
+runs:
+  using: composite
+  steps:
+    - id: date
+      shell: bash
+      run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+    # owasp/nvd-data's keys: today's, or failing that the newest, a partial update's included.
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ inputs.data-directory }}
+        key: nvd-data-${{ steps.date.outputs.date }}
+        restore-keys: nvd-data-
+
+    # A notice, not a warning: on a run where an earlier job updated and saved the data, the copy
+    # restored is that update.
+    - shell: bash
+      env:
+        KEY: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        if [ -z "$KEY" ]; then
+          echo "::error::No saved NVD data in the cache: owasp/nvd-data saves it on scheduled runs and runs on the default branch."
+          exit 1
+        fi
+        echo "::notice::Scanning with the saved NVD data $KEY; this step does not update it."

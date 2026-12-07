@@ -10,7 +10,10 @@ inputs:
     description: The owasp/nvd-data step's outcome (steps.<id>.outcome), or its job's result (needs.<job>.result).
     required: true
   nvd-update:
-    description: owasp/nvd-data's update-outcome output. May be empty when nvd-data is not success.
+    description: >-
+      owasp/nvd-data's update-outcome output, or none for a run that does not update the data and
+      scans a saved copy (owasp/restore-nvd-data): that is then not a problem, and the details of
+      a failure say the data was not updated. May be empty when nvd-data is not success.
     default: ''
   scans:
     description: >-

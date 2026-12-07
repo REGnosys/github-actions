@@ -8,7 +8,7 @@ carrying its own. Today these are the CVE scan's building blocks.
 | [`base-image-scan`](base-image-scan/action.yml) | Scans the image each Dockerfile's final stage is built FROM with Trivy, and fails on a HIGH or CRITICAL CVE that has a fixed version and is not in the allow-list. Uploads one report per image. |
 | [`slack-notify`](slack-notify/action.yml) | Posts a scan's result to Slack: passed, or failed with what failed. Fails when the webhook is empty. |
 | [`owasp/nvd-data`](owasp/nvd-data/action.yml) | Restores the NVD data OWASP dependency-check scans with, brings it up to date and saves it again. A failed update does not fail the step; its `update-outcome` output says so. |
-| [`owasp/load-nvd-data`](owasp/load-nvd-data/action.yml) | Loads, in a later job, the NVD data `owasp/nvd-data` brought up to date earlier in the run, for workflows whose scans run in jobs of their own. |
+| [`owasp/restore-nvd-data`](owasp/restore-nvd-data/action.yml) | Restores the newest NVD data `owasp/nvd-data` saved, for a job that scans without updating it. Fails when no copy is saved. |
 | [`owasp/scan`](owasp/scan/action.yml) | Runs one OWASP dependency-check scan with the shared flags, failing at the CVSS threshold, and uploads the report even when the scan fails. |
 | [`owasp/summarise`](owasp/summarise/action.yml) | Says what a CVE scan run found, from each step's outcome: a status and the problems, for `slack-notify`. |
 
@@ -105,13 +105,16 @@ input), since every other branch, a pull request's included, reads the default b
 fixable CVEs". It reports the base image scan even when the NVD data step did not run.
 
 When the scans run in jobs of their own, for a repository with several Maven projects, one job
-brings the NVD data up to date and hands it to the others as an artifact kept for a day, so each
-scan uses this run's data whether or not the run saves it. `owasp/load-nvd-data` falls back to
-the cache's newest copy when the artifact is missing, and fails when there is neither:
+updates the NVD data and saves it, and each scan job restores the saved copy with
+`owasp/restore-nvd-data`. A pull request can leave the update to its base branch, whose scheduled
+runs save it, and scan that branch's saved copy: give `owasp/summarise` `nvd-update: none` on those
+runs, so it neither fails them for a missing update nor implies one ran. A failure's details then
+start "The scan used saved NVD data, not updated by this run".
 
 ```yaml
 jobs:
-  nvd-data:
+  nvd-update:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       update-outcome: ${{ steps.nvd.outputs.update-outcome }}
@@ -120,10 +123,11 @@ jobs:
         uses: REGnosys/github-actions/owasp/nvd-data@v2.2.0
         with:
           nvd-api-key: ${{ secrets.NVD_API_KEY }}
-          hand-off-artifact: nvd-data
 
   scan:
-    needs: nvd-data
+    needs: nvd-update
+    # Also after the update job was skipped (a pull request) or failed: the scans then use the
+    # last saved copy.
     if: ${{ !cancelled() }}
     strategy:
       matrix:
@@ -132,9 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: nvd
-        uses: REGnosys/github-actions/owasp/load-nvd-data@v2.2.0
-        with:
-          hand-off-artifact: nvd-data
+        uses: REGnosys/github-actions/owasp/restore-nvd-data@v2.2.0
       - id: scan
         if: ${{ !cancelled() && steps.nvd.outcome == 'success' }}
         uses: REGnosys/github-actions/owasp/scan@v2.2.0
@@ -146,15 +148,18 @@ jobs:
         uses: REGnosys/github-actions/owasp/summarise@v2.2.0
         with:
           nvd-data: ${{ steps.nvd.outcome }}
-          nvd-update: ${{ needs.nvd-data.outputs.update-outcome || 'failure' }}
+          nvd-update: ${{ github.event_name == 'pull_request' && 'none' || needs.nvd-update.outputs.update-outcome || 'failure' }}
           scans: |
             ${{ matrix.project }}: ${{ steps.scan.outcome }}
+          oss-index: |
+            ${{ matrix.project }}: ${{ steps.scan.outputs.oss-index-outcome }}
           job-status: ${{ job.status }}
 ```
 
-The `|| 'failure'` covers an `nvd-data` job that failed before the update: the scan then used the
-cache's copy. The artifact costs storage for a day on every run, about the size of one cache copy;
-the cache alternative, `save: 'true'` on every run, keeps a copy per branch until GitHub evicts it.
+The `|| 'failure'` covers an update job that failed before reporting: the scans then used the last
+saved copy. The update job only reaches the scan jobs through the cache, so it must save on the
+runs it updates: the default does on scheduled runs and the default branch; a release branch that
+updates gives `save` its own expression, or uses `nvd-update: none` like a pull request.
 
 `owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
 stops, so a secret that is not shared with the repository fails the scan instead of quietly

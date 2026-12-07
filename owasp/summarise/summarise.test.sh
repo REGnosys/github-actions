@@ -113,6 +113,17 @@ success|demo: success||cancelled||The base image scan was cancelled.
 skipped|demo: skipped|demo: |failure|fixable CVEs|The NVD data step did not run, so nothing was scanned (see the run log). The base image scan failed: fixable CVEs (see its reports).
 CASES
 
+# nvd-update none: a run that scanned a saved copy without updating it. It is not a problem, but a
+# failure's details say so first, and a notice says so either way.
+summarise NVD_UPDATE=none
+expect "a run that did not update and found nothing is a success, with a notice" \
+  '[ $status -eq 0 ] && [ "$result" = success ] && [ -z "$details" ] && [ "$(warnings)" -eq 0 ] && printf "%s" "$output" | grep -qF "::notice::The scan used saved NVD data, not updated by this run."'
+summarise NVD_UPDATE=none "SCANS=engine: success"$'\n'"ingest: failure" JOB_STATUS=failure
+expect "a failure on a run that did not update says the data was not updated" \
+  '[ "$result" = failure ] && [ "$details" = "The scans used saved NVD data, not updated by this run. The ingest scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log)." ] && [ "$(warnings)" -eq 1 ]'
+summarise NVD_DATA=failure NVD_UPDATE=none
+expect "none is not said when the NVD data step failed" '[ "$details" = "The NVD data step failed (see its log)." ]'
+
 # A value it cannot read stops it, rather than being reported as a pass. One row per case:
 # scans|oss-index|base image scan|its outcome output|message.
 # shellcheck disable=SC2034 # message is read by the check
@@ -142,8 +153,9 @@ while IFS='|' read -r var value message; do
   expect "$var '$value' stops it" '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "$message" && [ -z "$result" ]'
 done <<'CASES'
 NVD_DATA|done|nvd-data must be success, failure, cancelled or skipped
-NVD_UPDATE||nvd-update must be an outcome when nvd-data is success
+NVD_UPDATE||nvd-update must be an outcome, or none
 NVD_UPDATE|ok|nvd-update must be an outcome
+NVD_UPDATE|skip|or none for a run that does not update
 SCANS|demo|each scans line must be 'name: outcome'
 SCANS|: success|a scans line has no name
 SCANS|demo: passed|scans 'demo' must be success, failure, cancelled or skipped

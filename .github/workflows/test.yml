@@ -90,14 +90,6 @@ jobs:
           nvd-api-key: test-key
           data-directory: test-nvd-data-saved
           save: 'true'
-      # A run that does not save hands its data to the owasp-load-nvd-data job as an artifact.
-      - id: handed-off
-        uses: ./owasp/nvd-data
-        with:
-          nvd-api-key: test-key
-          data-directory: test-nvd-data-hand-off
-          save: 'false'
-          hand-off-artifact: nvd-data-hand-off-test
       - id: bad-save
         uses: ./owasp/nvd-data
         continue-on-error: true
@@ -116,41 +108,31 @@ jobs:
           test "$SAVED" = success || { echo "::error::expected the saving run's update to succeed, got '$SAVED'"; exit 1; }
           test "$NO_KEY" = failure || { echo "::error::expected failure without a key, got '$NO_KEY'"; exit 1; }
           grep -q "dependency-check-maven:$(cat owasp/dependency-check-version):update-only -DdataDirectory=$GITHUB_WORKSPACE/test-nvd-data " "$RUNNER_TEMP/mvn-calls"
-          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 3
+          test "$(wc -l < "$RUNNER_TEMP/mvn-calls")" -eq 2
 
-  # Loads, in a job of its own, the data the owasp-nvd-data job handed off, then the copy it saved,
-  # and fails when there is neither.
-  owasp-load-nvd-data:
+  # Restores, in a job of its own, the copy the owasp-nvd-data job saved, and fails where no copy
+  # was ever saved.
+  owasp-restore-nvd-data:
     needs: owasp-nvd-data
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v7
-      - id: handed-off
-        uses: ./owasp/load-nvd-data
-        with:
-          data-directory: test-nvd-data-hand-off
-          hand-off-artifact: nvd-data-hand-off-test
-      - id: cached
-        uses: ./owasp/load-nvd-data
+      - id: saved
+        uses: ./owasp/restore-nvd-data
         with:
           data-directory: test-nvd-data-saved
       - id: none
-        uses: ./owasp/load-nvd-data
+        uses: ./owasp/restore-nvd-data
         continue-on-error: true
         with:
           data-directory: test-nvd-data-never-saved
-          hand-off-artifact: nvd-data-never-uploaded
       - env:
-          HANDED_OFF: ${{ steps.handed-off.outputs.source }}
-          CACHED: ${{ steps.cached.outputs.source }}
+          KEY: ${{ steps.saved.outputs.key }}
           NONE: ${{ steps.none.outcome }}
         run: |
-          test "$HANDED_OFF" = artifact || { echo "::error::expected the hand-off artifact, got '$HANDED_OFF'"; exit 1; }
-          test "$(cat test-nvd-data-hand-off/updated-by)" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ||
-            { echo "::error::the handed-off data is not this run's"; exit 1; }
-          test "$CACHED" = cache || { echo "::error::expected the cached copy, got '$CACHED'"; exit 1; }
-          test -s test-nvd-data-saved/updated-by || { echo "::error::the cached copy was not restored"; exit 1; }
-          test "$NONE" = failure || { echo "::error::with no data anywhere, expected failure, got '$NONE'"; exit 1; }
+          case "$KEY" in nvd-data-*) ;; *) echo "::error::expected an nvd-data-* key, got '$KEY'"; exit 1 ;; esac
+          test -s test-nvd-data-saved/updated-by || { echo "::error::the saved copy was not restored"; exit 1; }
+          test "$NONE" = failure || { echo "::error::with no saved copy, expected failure, got '$NONE'"; exit 1; }
 
   # Runs owasp/summarise as a caller would, after a build step that failed under
   # continue-on-error, with multi-line scans and steps.

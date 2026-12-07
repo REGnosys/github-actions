@@ -22,8 +22,10 @@ is_outcome() { case "$1" in success | failure | cancelled | skipped) return 0 ;;
 : "${NVD_DATA:?}" "${NVD_UPDATE?}" "${SCANS:?}" "${STEPS?}" "${JOB_STATUS?}"
 : "${OSS_INDEX?}" "${BASE_IMAGE_SCAN?}" "${BASE_IMAGE_SCAN_OUTCOME?}"
 is_outcome "$NVD_DATA" || fail "nvd-data must be success, failure, cancelled or skipped, not '$NVD_DATA'"
+# nvd-update none: the run did not update the data by design, and scanned a saved copy.
 if [ "$NVD_DATA" = success ]; then
-  is_outcome "$NVD_UPDATE" || fail "nvd-update must be an outcome when nvd-data is success, not '$NVD_UPDATE'"
+  is_outcome "$NVD_UPDATE" || [ "$NVD_UPDATE" = none ] ||
+    fail "nvd-update must be an outcome, or none for a run that does not update, when nvd-data is success, not '$NVD_UPDATE'"
 fi
 case "$JOB_STATUS" in '' | success | failure | cancelled) ;; *) fail "job-status must be empty, success, failure or cancelled, not '$JOB_STATUS'" ;; esac
 [ -z "$BASE_IMAGE_SCAN" ] || is_outcome "$BASE_IMAGE_SCAN" ||
@@ -137,6 +139,8 @@ else
     problems+=("The NVD data step was cancelled")
   elif [ "$NVD_DATA" = failure ]; then
     problems+=("The NVD data step failed (see its log)")
+  elif [ "$NVD_UPDATE" = none ]; then
+    : # not a problem; said below
   elif [ "$NVD_UPDATE" != success ] && [ $((${#failed[@]} + ${#not_run[@]} + ${#cancelled[@]})) -eq 0 ]; then
     problems+=("The NVD data update did not complete, so the $scan_word used older cached data")
   elif [ "$NVD_UPDATE" != success ]; then
@@ -179,11 +183,18 @@ if [ ${#problems[@]} -eq 0 ] && [ "$JOB_STATUS" = failure ]; then
   problems+=("A step failed (see the run log)")
 fi
 
+# A run that did not update says so, whatever it found, so a failure is read against older data.
+note=""
+if [ "$NVD_DATA" = success ] && [ "$NVD_UPDATE" = none ]; then
+  note="The $scan_word used saved NVD data, not updated by this run"
+  echo "::notice::$note."
+fi
+
 if [ ${#problems[@]} -eq 0 ]; then
   output status success
 else
   printf '::warning::%s\n' "${problems[@]}"
-  details="$(printf '%s. ' "${problems[@]}")"
+  details="${note:+$note. }$(printf '%s. ' "${problems[@]}")"
   output status failure
   output details "${details% }"
 fi
