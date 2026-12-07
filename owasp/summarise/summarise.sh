@@ -3,9 +3,11 @@
 # summarise.sh - what a CVE scan run found, for the owasp/summarise action: a status (success or
 # failure) and, on a failure, one sentence per problem, for slack-notify's status and details.
 #
-# Reads the step outcomes owasp/summarise's action.yml passes as NVD_DATA, NVD_UPDATE, SCANS, STEPS
-# and JOB_STATUS; what each means is in its inputs. Each outcome is success, failure, cancelled or
-# skipped. SCANS and STEPS hold one "name: outcome" line each. Writes status and, on a failure,
+# Reads the step outcomes owasp/summarise's action.yml passes as NVD_DATA, NVD_UPDATE, SCANS, STEPS,
+# OSS_INDEX, BASE_IMAGE_SCAN, BASE_IMAGE_SCAN_OUTCOME and JOB_STATUS; what each means is in its
+# inputs. Each outcome is success, failure, cancelled or skipped. SCANS and STEPS hold one
+# "name: outcome" line each, OSS_INDEX one "scan name: oss-index-outcome" line each. Writes status
+# and, on a failure,
 # details to $GITHUB_OUTPUT when that is set, prints each problem as a warning, and exits 0
 # whatever the run found. A missing input stops it with exit status 1, and a value it cannot read
 # with exit status 2.
@@ -18,11 +20,33 @@ set -euo pipefail
 is_outcome() { case "$1" in success | failure | cancelled | skipped) return 0 ;; *) return 1 ;; esac; }
 
 : "${NVD_DATA:?}" "${NVD_UPDATE?}" "${SCANS:?}" "${STEPS?}" "${JOB_STATUS?}"
+: "${OSS_INDEX?}" "${BASE_IMAGE_SCAN?}" "${BASE_IMAGE_SCAN_OUTCOME?}"
 is_outcome "$NVD_DATA" || fail "nvd-data must be success, failure, cancelled or skipped, not '$NVD_DATA'"
 if [ "$NVD_DATA" = success ]; then
   is_outcome "$NVD_UPDATE" || fail "nvd-update must be an outcome when nvd-data is success, not '$NVD_UPDATE'"
 fi
 case "$JOB_STATUS" in '' | success | failure | cancelled) ;; *) fail "job-status must be empty, success, failure or cancelled, not '$JOB_STATUS'" ;; esac
+[ -z "$BASE_IMAGE_SCAN" ] || is_outcome "$BASE_IMAGE_SCAN" ||
+  fail "base-image-scan must be empty, success, failure, cancelled or skipped, not '$BASE_IMAGE_SCAN'"
+[ -z "$BASE_IMAGE_SCAN_OUTCOME" ] || [ -n "$BASE_IMAGE_SCAN" ] ||
+  fail "base-image-scan-outcome needs base-image-scan, the scan's own outcome or its job's result"
+
+# base-image-scan's outcome output: clean, or what failed, comma-separated. Empty when the scan
+# stopped before judging an image.
+base_image_findings=()
+while IFS= read -r item || [ -n "$item" ]; do
+  item="$(trim "$item")"
+  case "$item" in
+    '') ;;
+    clean) [ "$(trim "$BASE_IMAGE_SCAN_OUTCOME")" = clean ] ||
+      fail "base-image-scan-outcome cannot list clean with anything else: '$BASE_IMAGE_SCAN_OUTCOME'" ;;
+    'fixable CVEs' | 'images not scanned' | 'Dockerfiles refused') base_image_findings+=("$item") ;;
+    *) fail "base-image-scan-outcome must be clean, or fixable CVEs, images not scanned and Dockerfiles refused comma-separated, not '$BASE_IMAGE_SCAN_OUTCOME'" ;;
+  esac
+done < <(printf '%s' "$BASE_IMAGE_SCAN_OUTCOME" | tr ',' '\n')
+if [ "$BASE_IMAGE_SCAN" = success ] && [ ${#base_image_findings[@]} -gt 0 ]; then
+  fail "base-image-scan is success, but base-image-scan-outcome says '$BASE_IMAGE_SCAN_OUTCOME'"
+fi
 
 # read_list <input name> <text> - sets names and outcomes from the "name: outcome" lines, blank
 # lines skipped
@@ -65,6 +89,34 @@ read_list steps "$STEPS"
 # The ${a[@]+...} form, because bash 3.2 (macOS) takes an empty array as unset under set -u.
 step_names=(${names[@]+"${names[@]}"}); step_outcomes=(${outcomes[@]+"${outcomes[@]}"})
 
+# scan_outcome <name> - prints the outcome scans gave the scan of that name, or nothing
+scan_outcome() {
+  local i
+  for i in "${!scan_names[@]}"; do
+    if [ "${scan_names[$i]}" = "$1" ]; then printf '%s' "${scan_outcomes[$i]}"; return; fi
+  done
+}
+
+# owasp/scan sets oss-index-outcome once Maven runs, so it is empty only for a scan that did not get
+# that far, which the scan's own outcome already reports. A scan that succeeded always sets it, so
+# an empty one there means the expression names the wrong step.
+oss_index_failed=()
+while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%$'\r'}"
+  [ -n "$(trim "$line")" ] || continue
+  case "$line" in *:*) ;; *) fail "each oss-index line must be 'scan name: oss-index-outcome', not '$line'" ;; esac
+  name="$(trim "${line%:*}")"; value="$(trim "${line##*:}")"
+  outcome="$(scan_outcome "$name")"
+  [ -n "$outcome" ] || fail "oss-index names '$name', which is not a scan in scans"
+  case "$value" in
+    success) ;;
+    failure) oss_index_failed+=("$name") ;;
+    '') [ "$outcome" != success ] ||
+      fail "oss-index '$name' is empty, but its scan succeeded, which always sets oss-index-outcome: does the expression name that scan's step?" ;;
+    *) fail "oss-index '$name' must be success, failure or empty, not '$value'" ;;
+  esac
+done <<<"$OSS_INDEX"
+
 failed=(); not_run=(); cancelled=()
 for i in "${!scan_names[@]}"; do
   case "${scan_outcomes[$i]}" in
@@ -103,7 +155,24 @@ else
     ${failed[@]+"${failed[@]}"}
   add_scans "did not run" "did not run" ${not_run[@]+"${not_run[@]}"}
   add_scans "was cancelled" "were cancelled" ${cancelled[@]+"${cancelled[@]}"}
+  if [ ${#oss_index_failed[@]} -eq 1 ]; then
+    problems+=("OSS Index failed during the ${oss_index_failed[0]} scan, so it has none of OSS Index's findings (see its log)")
+  elif [ ${#oss_index_failed[@]} -gt 1 ]; then
+    problems+=("OSS Index failed during the $(english_list "${oss_index_failed[@]}") scans, so they have none of OSS Index's findings (see their logs)")
+  fi
 fi
+
+# The base image scan needs no NVD data, so it is reported whether or not the steps above ran.
+case "$BASE_IMAGE_SCAN" in
+  failure)
+    if [ ${#base_image_findings[@]} -gt 0 ]; then
+      problems+=("The base image scan failed: $(english_list "${base_image_findings[@]}") (see its reports)")
+    else
+      problems+=("The base image scan failed (see its log)")
+    fi ;;
+  skipped) problems+=("The base image scan did not run") ;;
+  cancelled) problems+=("The base image scan was cancelled") ;;
+esac
 
 # A step none of the above names failed.
 if [ ${#problems[@]} -eq 0 ] && [ "$JOB_STATUS" = failure ]; then

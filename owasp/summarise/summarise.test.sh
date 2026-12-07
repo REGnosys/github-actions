@@ -18,7 +18,8 @@ cleanup() { rm -rf "$TMPROOT"; }
 trap cleanup EXIT
 
 # The inputs for a run with one scan that passed, the NVD data updated and the job succeeding.
-DEFAULTS=(NVD_DATA=success NVD_UPDATE=success "SCANS=demo: success" STEPS= JOB_STATUS=success)
+DEFAULTS=(NVD_DATA=success NVD_UPDATE=success "SCANS=demo: success" STEPS= OSS_INDEX= BASE_IMAGE_SCAN=
+  BASE_IMAGE_SCAN_OUTCOME= JOB_STATUS=success)
 
 # run_with <VAR=value>... - runs the script with exactly these variables; sets $status, $output,
 # $result (the status it wrote) and $details
@@ -82,6 +83,55 @@ expect "a scan name may hold spaces and brackets" '[ "$details" = "The rosetta-c
 
 summarise JOB_STATUS=
 expect "an empty job-status adds no catch-all" '[ $status -eq 0 ] && [ "$result" = success ]'
+
+# oss-index and the base image scan. One row per case: NVD data|scans (; between lines)|oss-index
+# (; between lines)|base image scan|its outcome output|details, empty for a success.
+while IFS='|' read -r nvd scans oss base base_outcome want; do
+  [ -n "$nvd" ] || continue
+  summarise NVD_DATA="$nvd" SCANS="${scans//;/$'\n'}" OSS_INDEX="${oss//;/$'\n'}" BASE_IMAGE_SCAN="$base" \
+    BASE_IMAGE_SCAN_OUTCOME="$base_outcome" JOB_STATUS=
+  if [ -z "$want" ]; then
+    expect "scans '$scans', oss-index '$oss', base image $base/$base_outcome: a success" \
+      '[ $status -eq 0 ] && [ "$result" = success ] && [ -z "$details" ]'
+  else
+    expect "scans '$scans', oss-index '$oss', base image $base/$base_outcome: $want" \
+      '[ $status -eq 0 ] && [ "$result" = failure ] && [ "$details" = "$want" ] && [ "$(warnings)" -eq "$(sentences "$want")" ]'
+  fi
+done <<'CASES'
+success|demo: success|demo: success|success|clean|
+success|demo: success|demo: failure|||OSS Index failed during the demo scan, so it has none of OSS Index's findings (see its log).
+success|engine: success;npm: failure|engine: failure;npm: failure|||The npm scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log). OSS Index failed during the engine and npm scans, so they have none of OSS Index's findings (see their logs).
+success|demo: skipped|demo: |||The demo scan did not run.
+success|demo: failure|demo:|||The demo scan failed: a finding at or above its CVSS threshold (see its report), or it could not run (see its log).
+success|demo: cancelled|demo: |||The demo scan was cancelled.
+success|demo: success||failure|fixable CVEs|The base image scan failed: fixable CVEs (see its reports).
+success|demo: success||failure|fixable CVEs, images not scanned, Dockerfiles refused|The base image scan failed: fixable CVEs, images not scanned and Dockerfiles refused (see its reports).
+success|demo: success||failure||The base image scan failed (see its log).
+success|demo: success||failure|clean|The base image scan failed (see its log).
+success|demo: success||skipped||The base image scan did not run.
+success|demo: success||cancelled||The base image scan was cancelled.
+skipped|demo: skipped|demo: |failure|fixable CVEs|The NVD data step did not run, so nothing was scanned (see the run log). The base image scan failed: fixable CVEs (see its reports).
+CASES
+
+# A value it cannot read stops it, rather than being reported as a pass. One row per case:
+# scans|oss-index|base image scan|its outcome output|message.
+# shellcheck disable=SC2034 # message is read by the check
+while IFS='|' read -r scans oss base base_outcome message; do
+  [ -n "$scans" ] || continue
+  summarise SCANS="$scans" OSS_INDEX="${oss//;/$'\n'}" BASE_IMAGE_SCAN="$base" BASE_IMAGE_SCAN_OUTCOME="$base_outcome"
+  expect "oss-index '$oss', base image $base/$base_outcome stops it" \
+    '[ $status -eq 2 ] && printf "%s" "$output" | grep -qF "$message" && [ -z "$result" ]'
+done <<'CASES'
+demo: success|demo: |||oss-index 'demo' is empty, but its scan succeeded
+demo: success|demo: maybe|||oss-index 'demo' must be success, failure or empty
+demo: success|other: success|||oss-index names 'other', which is not a scan in scans
+demo: success|demo|||each oss-index line must be
+demo: success||done||base-image-scan must be empty, success, failure, cancelled or skipped
+demo: success|||fixable CVEs|base-image-scan-outcome needs base-image-scan
+demo: success||failure|stale images|base-image-scan-outcome must be clean, or
+demo: success||failure|clean, fixable CVEs|base-image-scan-outcome cannot list clean with anything else
+demo: success||success|fixable CVEs|base-image-scan is success, but base-image-scan-outcome says
+CASES
 
 # A value it cannot read stops it, rather than being reported as a pass. One row per case:
 # variable|value|message.
