@@ -50,8 +50,8 @@ if [ "$BASE_IMAGE_SCAN" = success ] && [ ${#base_image_findings[@]} -gt 0 ]; the
   fail "base-image-scan is success, but base-image-scan-outcome says '$BASE_IMAGE_SCAN_OUTCOME'"
 fi
 
-# read_list <input name> <text> - sets names and outcomes from the "name: outcome" lines, blank
-# lines skipped
+# read_list <input name> <text> <check> <values allowed> - sets names and outcomes from the
+# "name: outcome" lines, blank lines skipped, stopping on an outcome the check command rejects
 read_list() {
   names=(); outcomes=()
   local line name outcome
@@ -60,8 +60,8 @@ read_list() {
     [ -n "$(trim "$line")" ] || continue
     case "$line" in *:*) ;; *) fail "each $1 line must be 'name: outcome', not '$line'" ;; esac
     name="$(trim "${line%:*}")"; outcome="$(trim "${line##*:}")"
-    [ -n "$name" ] || fail "a $1 line has no name: '$line'"
-    is_outcome "$outcome" || fail "$1 '$name' must be success, failure, cancelled or skipped, not '$outcome'"
+    [ -n "$name" ] || fail "each $1 line needs a name, not '$line'"
+    "$3" "$outcome" || fail "$1 '$name' must be $4, not '$outcome'"
     names+=("$name"); outcomes+=("$outcome")
   done <<<"$2"
 }
@@ -84,10 +84,10 @@ add_scans() {
   elif [ $# -gt 1 ]; then problems+=("The $(english_list "$@") scans $several"); fi
 }
 
-read_list scans "$SCANS"
+read_list scans "$SCANS" is_outcome "success, failure, cancelled or skipped"
 [ ${#names[@]} -gt 0 ] || fail "scans needs at least one 'name: outcome' line"
 scan_names=("${names[@]}"); scan_outcomes=("${outcomes[@]}")
-read_list steps "$STEPS"
+read_list steps "$STEPS" is_outcome "success, failure, cancelled or skipped"
 # The ${a[@]+...} form, because bash 3.2 (macOS) takes an empty array as unset under set -u.
 step_names=(${names[@]+"${names[@]}"}); step_outcomes=(${outcomes[@]+"${outcomes[@]}"})
 
@@ -102,22 +102,18 @@ scan_outcome() {
 # owasp/scan sets oss-index-outcome once Maven runs, so it is empty only for a scan that did not get
 # that far, which the scan's own outcome already reports. A scan that succeeded always sets it, so
 # an empty one there means the expression names the wrong step.
+is_oss_index_outcome() { case "$1" in success | failure | '') return 0 ;; *) return 1 ;; esac; }
+read_list oss-index "$OSS_INDEX" is_oss_index_outcome "success, failure or empty"
 oss_index_failed=()
-while IFS= read -r line || [ -n "$line" ]; do
-  line="${line%$'\r'}"
-  [ -n "$(trim "$line")" ] || continue
-  case "$line" in *:*) ;; *) fail "each oss-index line must be 'scan name: oss-index-outcome', not '$line'" ;; esac
-  name="$(trim "${line%:*}")"; value="$(trim "${line##*:}")"
-  outcome="$(scan_outcome "$name")"
-  [ -n "$outcome" ] || fail "oss-index names '$name', which is not a scan in scans"
-  case "$value" in
-    success) ;;
-    failure) oss_index_failed+=("$name") ;;
+for i in ${names[@]+"${!names[@]}"}; do
+  outcome="$(scan_outcome "${names[$i]}")"
+  [ -n "$outcome" ] || fail "oss-index names '${names[$i]}', which is not a scan in scans"
+  case "${outcomes[$i]}" in
+    failure) oss_index_failed+=("${names[$i]}") ;;
     '') [ "$outcome" != success ] ||
-      fail "oss-index '$name' is empty, but its scan succeeded, which always sets oss-index-outcome: does the expression name that scan's step?" ;;
-    *) fail "oss-index '$name' must be success, failure or empty, not '$value'" ;;
+      fail "oss-index '${names[$i]}' is empty, but its scan succeeded, which always sets oss-index-outcome: does the expression name that scan's step?" ;;
   esac
-done <<<"$OSS_INDEX"
+done
 
 failed=(); not_run=(); cancelled=()
 for i in "${!scan_names[@]}"; do

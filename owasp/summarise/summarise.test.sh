@@ -137,6 +137,7 @@ demo: success|demo: |||oss-index 'demo' is empty, but its scan succeeded
 demo: success|demo: maybe|||oss-index 'demo' must be success, failure or empty
 demo: success|other: success|||oss-index names 'other', which is not a scan in scans
 demo: success|demo|||each oss-index line must be
+demo: success|: failure|||each oss-index line needs a name
 demo: success||done||base-image-scan must be empty, success, failure, cancelled or skipped
 demo: success|||fixable CVEs|base-image-scan-outcome needs base-image-scan
 demo: success||failure|stale images|base-image-scan-outcome must be clean, or
@@ -157,7 +158,7 @@ NVD_UPDATE||nvd-update must be an outcome, or none
 NVD_UPDATE|ok|nvd-update must be an outcome
 NVD_UPDATE|skip|or none for a run that does not update
 SCANS|demo|each scans line must be 'name: outcome'
-SCANS|: success|a scans line has no name
+SCANS|: success|each scans line needs a name
 SCANS|demo: passed|scans 'demo' must be success, failure, cancelled or skipped
 SCANS|demo: success;other|each scans line must be
 STEPS|The build: neutral|steps 'The build' must be
