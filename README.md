@@ -8,6 +8,7 @@ carrying its own. Today these are the CVE scan's building blocks.
 | [`base-image-scan`](base-image-scan/action.yml) | Scans the image each Dockerfile's final stage is built FROM with Trivy, and fails on a HIGH or CRITICAL CVE that has a fixed version and is not in the allow-list. Uploads one report per image. |
 | [`slack-notify`](slack-notify/action.yml) | Posts a scan's result to Slack: passed, or failed with what failed. Fails when the webhook is empty. |
 | [`owasp/nvd-data`](owasp/nvd-data/action.yml) | Restores the NVD data OWASP dependency-check scans with, brings it up to date and saves it again. A failed update does not fail the step; its `update-outcome` output says so. |
+| [`owasp/restore-nvd-data`](owasp/restore-nvd-data/action.yml) | Restores the newest NVD data `owasp/nvd-data` saved, for a job that scans without updating it. Fails when no copy is saved. |
 | [`owasp/scan`](owasp/scan/action.yml) | Runs one OWASP dependency-check scan with the shared flags, failing at the CVSS threshold, and uploads the report even when the scan fails. |
 | [`owasp/summarise`](owasp/summarise/action.yml) | Says what a CVE scan run found, from each step's outcome: a status and the problems, for `slack-notify`. |
 
@@ -60,14 +61,14 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
       - uses: actions/setup-java@v6
         with: { java-version: '21', distribution: temurin }
       - id: nvd
-        uses: REGnosys/github-actions/owasp/nvd-data@v2.1.0
+        uses: REGnosys/github-actions/owasp/nvd-data@v2.2.0
         with:
           nvd-api-key: ${{ secrets.NVD_API_KEY }}
       - id: build
         run: mvn -B -ntp -DskipTests install
       - id: scan
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: REGnosys/github-actions/owasp/scan@v2.1.0
+        uses: REGnosys/github-actions/owasp/scan@v2.2.0
         with:
           name: my-project
           suppression-files: allow-list.xml
@@ -75,7 +76,7 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
           oss-index-token: ${{ secrets.OSS_INDEX_TOKEN }}
       - id: summary
         if: ${{ !cancelled() }}
-        uses: REGnosys/github-actions/owasp/summarise@v2.1.0
+        uses: REGnosys/github-actions/owasp/summarise@v2.2.0
         with:
           nvd-data: ${{ steps.nvd.outcome }}
           nvd-update: ${{ steps.nvd.outputs.update-outcome }}
@@ -83,10 +84,11 @@ For an OWASP dependency-check scan of a Maven project, `owasp/nvd-data` goes bef
             my-project: ${{ steps.scan.outcome }}
           steps: |
             The build: ${{ steps.build.outcome }}
-            OSS Index: ${{ steps.scan.outputs.oss-index-outcome || 'success' }}
+          oss-index: |
+            my-project: ${{ steps.scan.outputs.oss-index-outcome }}
           job-status: ${{ job.status }}
       - if: ${{ !cancelled() && github.event_name == 'schedule' }}
-        uses: REGnosys/github-actions/slack-notify@v2.1.0
+        uses: REGnosys/github-actions/slack-notify@v2.2.0
         with:
           webhook: ${{ secrets.SLACK_GITHUB_WEBHOOK_URL }}
           status: ${{ steps.summary.outputs.status || job.status }}
@@ -98,13 +100,75 @@ on the data from an earlier run; `owasp/summarise` then reports it, so Slack doe
 pass. The NVD data is saved only by scheduled runs and runs on the default branch (the `save`
 input), since every other branch, a pull request's included, reads the default branch's cache.
 
+`owasp/summarise` also takes a `base-image-scan` job's result as `base-image-scan`, and its
+`outcome` output as `base-image-scan-outcome`, to say what failed: "The base image scan failed:
+fixable CVEs". It reports the base image scan even when the NVD data step did not run.
+
+When the scans run in jobs of their own, for a repository with several Maven projects, one job
+updates the NVD data and saves it, and each scan job restores the saved copy with
+`owasp/restore-nvd-data`. The scan jobs see the update only through the cache, so the update job
+runs only where `owasp/nvd-data` saves: scheduled runs and the default branch. Every other run,
+a pull request's included, scans the copy those saved: give `owasp/summarise` `nvd-update: none`
+there, so it neither fails the run for a missing update nor implies one ran. A failure's details then
+start "The scan used saved NVD data, not updated by this run".
+
+```yaml
+jobs:
+  nvd-update:
+    if: github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    outputs:
+      update-outcome: ${{ steps.nvd.outputs.update-outcome }}
+    steps:
+      - id: nvd
+        uses: REGnosys/github-actions/owasp/nvd-data@v2.2.0
+        with:
+          nvd-api-key: ${{ secrets.NVD_API_KEY }}
+
+  scan:
+    needs: nvd-update
+    # Also after the update job was skipped or failed: the scans then use the last saved copy.
+    if: ${{ !cancelled() }}
+    strategy:
+      matrix:
+        project: [project-a, project-b]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Set up Java and build the project here, as in the first example.
+      - id: nvd
+        uses: REGnosys/github-actions/owasp/restore-nvd-data@v2.2.0
+      - id: scan
+        if: ${{ !cancelled() && steps.nvd.outcome == 'success' }}
+        uses: REGnosys/github-actions/owasp/scan@v2.2.0
+        with:
+          name: ${{ matrix.project }}
+          working-directory: ${{ matrix.project }}
+      - id: summary
+        if: ${{ !cancelled() }}
+        uses: REGnosys/github-actions/owasp/summarise@v2.2.0
+        with:
+          nvd-data: ${{ steps.nvd.outcome }}
+          nvd-update: ${{ needs.nvd-update.result == 'skipped' && 'none' || needs.nvd-update.outputs.update-outcome || 'failure' }}
+          scans: |
+            ${{ matrix.project }}: ${{ steps.scan.outcome }}
+          oss-index: |
+            ${{ matrix.project }}: ${{ steps.scan.outputs.oss-index-outcome }}
+          job-status: ${{ job.status }}
+```
+
+The `|| 'failure'` covers an update job that failed before reporting: the scans then used the last
+saved copy. A release branch that keeps a copy of its own adds itself to the update job's `if`, and
+gives `save` the same condition. `owasp/nvd-data` saves one complete copy a day, so a second update
+the same day is not saved, and its scans use the day's first copy.
+
 `owasp/scan` runs the OSS Index analyzer when both OSS Index secrets are given. Without them it
 stops, so a secret that is not shared with the repository fails the scan instead of quietly
 scanning without OSS Index; the `oss-index` input's description lists the runs GitHub gives no
 secrets, which scan without it, with a notice. Set `oss-index: 'false'` to scan without OSS
 Index on purpose. An OSS Index outage only warns, and the scan goes on without OSS Index's
 findings and a warning; its `oss-index-outcome` output is then `failure`, which `owasp/summarise`
-reports when it is listed in `steps`, as above. `extra-args: -DossIndexWarnOnlyOnRemoteErrors=false`
+reports when it is listed in `oss-index`, as above. `extra-args: -DossIndexWarnOnlyOnRemoteErrors=false`
 fails the scan instead.
 
 The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml).

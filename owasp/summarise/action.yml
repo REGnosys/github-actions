@@ -10,7 +10,10 @@ inputs:
     description: The owasp/nvd-data step's outcome (steps.<id>.outcome), or its job's result (needs.<job>.result).
     required: true
   nvd-update:
-    description: owasp/nvd-data's update-outcome output. May be empty when nvd-data is not success.
+    description: >-
+      owasp/nvd-data's update-outcome output, or none for a run that does not update the data and
+      scans a saved copy (owasp/restore-nvd-data): that is then not a problem, and the details of
+      a failure say the data was not updated. May be empty when nvd-data is not success.
     default: ''
   scans:
     description: >-
@@ -23,6 +26,23 @@ inputs:
       One line per other step that must succeed for the scans to be trusted, "description:
       outcome", where the description starts a sentence: "The backend build", "Staging the npm
       scan", "The report upload".
+    default: ''
+  oss-index:
+    description: >-
+      One line per owasp/scan step run with OSS Index, "scan name: oss-index-outcome", with the
+      scan name as in scans and the value that step's oss-index-outcome output. A failure is
+      reported. An empty value is accepted only for a scan that did not succeed, since owasp/scan
+      sets the output once Maven runs; it is then not counted as a success.
+    default: ''
+  base-image-scan:
+    description: >-
+      The base-image-scan step's outcome, or its job's result. Reported whether or not the NVD data
+      step ran, since that scan needs no NVD data. Empty to leave it out.
+    default: ''
+  base-image-scan-outcome:
+    description: >-
+      base-image-scan's outcome output, so a failure names what failed (fixable CVEs, images not
+      scanned, Dockerfiles refused). Needs base-image-scan.
     default: ''
   job-status:
     description: job.status, so a failed step none of the above names is still reported. Empty to leave that out.
@@ -44,5 +64,8 @@ runs:
         NVD_UPDATE: ${{ inputs.nvd-update }}
         SCANS: ${{ inputs.scans }}
         STEPS: ${{ inputs.steps }}
+        OSS_INDEX: ${{ inputs.oss-index }}
+        BASE_IMAGE_SCAN: ${{ inputs.base-image-scan }}
+        BASE_IMAGE_SCAN_OUTCOME: ${{ inputs.base-image-scan-outcome }}
         JOB_STATUS: ${{ inputs.job-status }}
       run: bash "$GITHUB_ACTION_PATH/summarise.sh"
