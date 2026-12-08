@@ -326,6 +326,7 @@ jobs:
       model-name: npm test
       build: false
       npm-folders: test-fixtures
+      scan-args: -DreadTimeout=120000
       maven-command: test-fixtures/maven-recorder/mvn
     secrets:
       NVD_API_KEY: test-key
@@ -382,7 +383,8 @@ jobs:
             'step:Build modules to populate the local repository (no tests)=skipped' \
             'step:CVE scanning=success' \
             'log:-DnodeAuditAnalyzerEnabled=true' \
-            "arg:-DscanDirectory=$GITHUB_WORKSPACE/test-fixtures"
+            "arg:-DscanDirectory=$GITHUB_WORKSPACE/test-fixtures" \
+            "log:-DscanDirectory=$GITHUB_WORKSPACE/test-fixtures -DreadTimeout=120000"
           test-fixtures/check-called-job.sh 'model-cve-scan scheduled / cve-scan' \
             'step:CVE scanning=success' \
             'step:Notify Slack=success'
