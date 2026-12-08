@@ -302,3 +302,86 @@ jobs:
       - env:
           OUTCOME: ${{ steps.empty.outcome }}
         run: test "$OUTCOME" = failure || { echo "::error::an empty webhook should fail, got $OUTCOME"; exit 1; }
+
+  # Run the model-cve-scan workflow as model repositories call it, with a stub Maven that succeeds,
+  # then check which steps ran (model-cve-scan-check). A call cannot continue on error, so each one
+  # here must pass: a scheduled run with an empty webhook, which fails, is left to slack-notify's test.
+  model-cve-scan-build:
+    name: model-cve-scan build
+    uses: ./.github/workflows/model-cve-scan.yml
+    with:
+      model-name: Build test
+      java-version: '17'
+      test-maven-stub: test-fixtures/maven-recorder
+    secrets:
+      NVD_API_KEY: test-key
+      OSS_INDEX_USERNAME: test-user
+      OSS_INDEX_TOKEN: test-token
+      SLACK_GITHUB_WEBHOOK_URL: ''
+
+  model-cve-scan-npm:
+    name: model-cve-scan npm
+    uses: ./.github/workflows/model-cve-scan.yml
+    with:
+      model-name: npm test
+      build: false
+      npm-folders: test-fixtures
+      test-maven-stub: test-fixtures/maven-recorder
+    secrets:
+      NVD_API_KEY: test-key
+      OSS_INDEX_USERNAME: test-user
+      OSS_INDEX_TOKEN: test-token
+      SLACK_GITHUB_WEBHOOK_URL: ''
+
+  # curl posts to the file URL without a network, so the Slack step passes.
+  model-cve-scan-scheduled:
+    name: model-cve-scan scheduled
+    uses: ./.github/workflows/model-cve-scan.yml
+    with:
+      model-name: Scheduled test
+      build: false
+      scheduled: true
+      test-maven-stub: test-fixtures/maven-recorder
+    secrets:
+      NVD_API_KEY: test-key
+      OSS_INDEX_USERNAME: test-user
+      OSS_INDEX_TOKEN: test-token
+      SLACK_GITHUB_WEBHOOK_URL: file:///dev/null
+
+  model-cve-scan-check:
+    needs: [model-cve-scan-build, model-cve-scan-npm, model-cve-scan-scheduled]
+    runs-on: ubuntu-slim
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_STATUS: ${{ needs.model-cve-scan-build.outputs.status }}
+          NPM_STATUS: ${{ needs.model-cve-scan-npm.outputs.status }}
+          SCHEDULED_STATUS: ${{ needs.model-cve-scan-scheduled.outputs.status }}
+        run: |
+          for s in "$BUILD_STATUS" "$NPM_STATUS" "$SCHEDULED_STATUS"; do
+            test "$s" = success || { echo "::error::expected each summary to say success, got '$s'"; exit 1; }
+          done
+          test-fixtures/check-called-job.sh 'model-cve-scan build / cve-scan' \
+            'step:Check out this workflow'"'"'s actions=success' \
+            'step:Set up Java=success' \
+            'step:Authenticate to Google Cloud=skipped' \
+            'step:Build modules to populate the local repository (no tests)=success' \
+            'step:CVE scanning=success' \
+            'step:Notify Slack=skipped' \
+            'log:java-version: 17' \
+            'log:-DnodeAuditAnalyzerEnabled=false' \
+            'log:/allow-list.xml'
+          test-fixtures/check-called-job.sh 'model-cve-scan npm / cve-scan' \
+            'step:Set up Java=skipped' \
+            'step:Build modules to populate the local repository (no tests)=skipped' \
+            'step:CVE scanning=success' \
+            'log:-DnodeAuditAnalyzerEnabled=true' \
+            'log:-DscanDirectory=' \
+            'log:/test-fixtures'
+          test-fixtures/check-called-job.sh 'model-cve-scan scheduled / cve-scan' \
+            'step:CVE scanning=success' \
+            'step:Notify Slack=success'

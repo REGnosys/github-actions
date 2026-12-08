@@ -1,7 +1,8 @@
 # REGnosys GitHub Actions
 
 Shared steps for our repositories' GitHub workflows, so each repository calls one copy instead of
-carrying its own. Today these are the CVE scan's building blocks.
+carrying its own. Today these are the CVE scan's building blocks, and a reusable workflow that runs
+a model repository's whole scan with them (see [Scanning a model repository](#scanning-a-model-repository)).
 
 | Action | What it does |
 | --- | --- |
@@ -175,11 +176,94 @@ The allow-list is a [Trivy ignore file](https://trivy.dev/latest/docs/configurat
 Scope each entry with `purls` to the package build it is waiting on, and give it an `expired_at`,
 so it is looked at again.
 
+## Scanning a model repository
+
+A model repository runs its whole CVE scan with one call to the reusable workflow
+[`model-cve-scan.yml`](.github/workflows/model-cve-scan.yml), and scans its maintained branches each
+weekday with [`model-cve-scan-schedule.yml`](.github/workflows/model-cve-scan-schedule.yml). Each
+repository keeps only what differs: the model's name, how it builds, its branches and its cron.
+
+`.github/workflows/cve-scanning.yml`:
+
+```yaml
+name: CVE Scanning
+on:
+  workflow_dispatch:
+    inputs:
+      scheduled:
+        description: Set by cve-scanning-schedule.yml, to post the result to Slack.
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  id-token: write # only for the Google login
+jobs:
+  cve-scan:
+    uses: REGnosys/github-actions/.github/workflows/model-cve-scan.yml@v2.3.0
+    with:
+      model-name: My Model
+      google-workload-identity-provider: projects/123/locations/global/workloadIdentityPools/my-pool/providers/my-provider
+      google-project-id: my-project
+      scheduled: ${{ inputs.scheduled == true }}
+    secrets:
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+      OSS_INDEX_USERNAME: ${{ secrets.OSS_INDEX_USERNAME }}
+      OSS_INDEX_TOKEN: ${{ secrets.OSS_INDEX_TOKEN }}
+      SLACK_GITHUB_WEBHOOK_URL: ${{ secrets.SLACK_GITHUB_WEBHOOK_URL }}
+```
+
+`.github/workflows/cve-scanning-schedule.yml`, on the default branch only:
+
+```yaml
+name: CVE Scanning Schedule
+on:
+  schedule:
+    - cron: '30 5 * * 1-5'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  dispatch:
+    uses: REGnosys/github-actions/.github/workflows/model-cve-scan-schedule.yml@v2.3.0
+    with:
+      branches: master 7.x.x
+    secrets:
+      CVE_SCAN_DISPATCH_APP_ID: ${{ secrets.CVE_SCAN_DISPATCH_APP_ID }}
+      CVE_SCAN_DISPATCH_APP_PRIVATE_KEY: ${{ secrets.CVE_SCAN_DISPATCH_APP_PRIVATE_KEY }}
+```
+
+A `schedule` trigger only ever runs the default branch's copy of a workflow, so the schedule
+dispatches `cve-scanning.yml` on each branch, which then runs that branch's own copy. It needs a
+token from a GitHub App that can run workflows in the repository, since a dispatch made with
+`GITHUB_TOKEN` starts no run. To scan on pull requests too, add a `pull_request` trigger with the
+paths that change dependencies; `scheduled` is then false.
+
+| `model-cve-scan.yml` input | Default | What it does |
+| --- | --- | --- |
+| `model-name` | required | The name the report and the Slack post give the model. |
+| `build` | `true` | Sets up Java and runs `mvn -B -ntp -U -DskipTests install` before the scan. `false` scans without building. |
+| `java-version` | 21 | The build's Java version. Giving it with `build: false` fails the run. |
+| `suppression-files` | `allow-list.xml` | dependency-check suppression files, separated by commas or newlines. |
+| `npm-folders` | none | npm project folders to scan as well, with the npm audit analyzer, such as `website`. |
+| `google-workload-identity-provider`, `google-project-id` | none | Log in to Google Cloud with Workload Identity before the build, for Google Artifact Registry. Give both or neither; the caller needs `id-token: write`. |
+| `scheduled` | `false` | Posts the result to Slack, and gives the run a concurrency group of its own, so another run on the branch cannot cancel it. |
+
+Every input given is used, or the run fails at its first step, "Check the inputs". The secrets are
+passed by name because `secrets: inherit` only reaches a workflow in the same organization or
+enterprise. All four are required; the Slack webhook is used only when `scheduled` is true, and
+an empty one then fails the run. The workflow's outputs `status` and `details` are the summary's,
+as `owasp/summarise` gives them.
+
+The workflow runs its actions from its own commit: it checks out `job.workflow_repository` at
+`job.workflow_sha`, so a caller pinned to a release runs that release's actions. A workflow's
+`uses:` cannot take an expression, and a `./` path in a reusable workflow points into the
+caller's checkout, so it could not refer to them otherwise.
+
 ## Changing them
 
 Each change needs the tests in [`test.yml`](.github/workflows/test.yml) to pass: the scripts'
 own tests on Linux and macOS, `base-image-scan` run against an image with known CVEs, and
-`slack-notify` posting to a local stand-in webhook, and the `owasp` actions run with a stub Maven.
+`slack-notify` posting to a local stand-in webhook, and the `owasp` actions and `model-cve-scan.yml`
+run with a stub Maven.
 Run the script tests locally with:
 
 ```sh
