@@ -53,7 +53,11 @@ inputs:
     description: Extra folders to scan, separated by commas or newlines, such as npm projects that are not Maven modules.
     default: ''
   extra-args:
-    description: Further Maven arguments, split on spaces and newlines, such as -P regnosys or -s settings.xml (read from working-directory).
+    description: >-
+      Further Maven arguments, split on spaces and newlines, such as -P regnosys or -s settings.xml
+      (read from working-directory). They come after the action's own, so leave out the ones it
+      relies on: -Dodc.outputDirectory, -DdataDirectory and -DautoUpdate. Every word is logged, so
+      no credentials.
     default: ''
   upload:
     description: true to upload output-directory as an artifact, even when the scan fails.
