@@ -14,7 +14,8 @@ if [ -z "$job_id" ]; then
   exit 1
 fi
 steps=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" --jq '.steps[] | "\(.name)=\(.conclusion)"')
-log=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs")
+# curl, not gh api: newer gh refuses to print a log holding terminal escape sequences.
+log=$(curl -sSfL -H "Authorization: Bearer $GH_TOKEN" "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs")
 status=0
 for want in "$@"; do
   case "$want" in
