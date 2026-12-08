@@ -350,7 +350,8 @@ jobs:
 
   model-cve-scan-check:
     needs: [model-cve-scan-build, model-cve-scan-npm, model-cve-scan-scheduled]
-    runs-on: ubuntu-slim
+    # The runner the called jobs use, so GITHUB_WORKSPACE is the path they scanned.
+    runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
@@ -381,7 +382,7 @@ jobs:
             'step:Build modules to populate the local repository (no tests)=skipped' \
             'step:CVE scanning=success' \
             'log:-DnodeAuditAnalyzerEnabled=true' \
-            'log:-DscanDirectory=/home/runner/work/github-actions/github-actions/test-fixtures'
+            "arg:-DscanDirectory=$GITHUB_WORKSPACE/test-fixtures"
           test-fixtures/check-called-job.sh 'model-cve-scan scheduled / cve-scan' \
             'step:CVE scanning=success' \
             'step:Notify Slack=success'
