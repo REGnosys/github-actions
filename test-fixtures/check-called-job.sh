@@ -21,7 +21,7 @@ for want in "$@"; do
   case "$want" in
     step:*)
       want=${want#step:}
-      if ! printf '%s\n' "$steps" | grep -qxF -- "$want"; then
+      if ! grep -qxF -- "$want" <<<"$steps"; then
         echo "::error::$job_name: expected the step $want; its steps were:"
         printf '%s\n' "$steps"
         status=1
@@ -29,7 +29,7 @@ for want in "$@"; do
       ;;
     log:*)
       want=${want#log:}
-      if ! printf '%s\n' "$log" | grep -qF -- "$want"; then
+      if ! grep -qF -- "$want" <<<"$log"; then
         echo "::error::$job_name: expected its log to contain '$want'."
         status=1
       fi
