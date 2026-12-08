@@ -8,12 +8,14 @@ set -euo pipefail
 job_name=$1
 shift
 jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
-job_id=$(gh api "$jobs_url" --jq ".jobs[] | select(.name == \"$job_name\") | .id")
+# The id on the first line, then one step=conclusion per line.
+job=$(gh api "$jobs_url" --jq ".jobs[] | select(.name == \"$job_name\") | (.id, (.steps[] | \"\\(.name)=\\(.conclusion)\"))")
+job_id=$(head -n 1 <<<"$job")
+steps=$(tail -n +2 <<<"$job")
 if [ -z "$job_id" ]; then
   echo "::error::No job named '$job_name' in this run."
   exit 1
 fi
-steps=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job_id" --jq '.steps[] | "\(.name)=\(.conclusion)"')
 # curl, not gh api: newer gh refuses to print a log holding terminal escape sequences.
 log=$(curl -sSfL -H "Authorization: Bearer $GH_TOKEN" "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/actions/jobs/$job_id/logs")
 status=0

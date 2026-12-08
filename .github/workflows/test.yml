@@ -312,7 +312,7 @@ jobs:
     with:
       model-name: Build test
       java-version: '17'
-      test-maven-stub: test-fixtures/maven-recorder
+      maven-command: test-fixtures/maven-recorder/mvn
     secrets:
       NVD_API_KEY: test-key
       OSS_INDEX_USERNAME: test-user
@@ -326,7 +326,7 @@ jobs:
       model-name: npm test
       build: false
       npm-folders: test-fixtures
-      test-maven-stub: test-fixtures/maven-recorder
+      maven-command: test-fixtures/maven-recorder/mvn
     secrets:
       NVD_API_KEY: test-key
       OSS_INDEX_USERNAME: test-user
@@ -341,7 +341,7 @@ jobs:
       model-name: Scheduled test
       build: false
       scheduled: true
-      test-maven-stub: test-fixtures/maven-recorder
+      maven-command: test-fixtures/maven-recorder/mvn
     secrets:
       NVD_API_KEY: test-key
       OSS_INDEX_USERNAME: test-user
@@ -366,6 +366,7 @@ jobs:
             test "$s" = success || { echo "::error::expected each summary to say success, got '$s'"; exit 1; }
           done
           test-fixtures/check-called-job.sh 'model-cve-scan build / cve-scan' \
+            'log:/test-fixtures/maven-recorder/mvn -B org.owasp:dependency-check-maven:' \
             'step:Check out this workflow'"'"'s actions=success' \
             'step:Set up Java=success' \
             'step:Authenticate to Google Cloud=skipped' \

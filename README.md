@@ -239,9 +239,10 @@ paths that change dependencies; `scheduled` is then false.
 
 | `model-cve-scan.yml` input | Default | What it does |
 | --- | --- | --- |
-| `model-name` | required | The name the report and the Slack post give the model. |
+| `model-name` | required | The name the report, the summary and the Slack post give the model. |
 | `build` | `true` | Sets up Java and runs `mvn -B -ntp -U -DskipTests install` before the scan. `false` scans without building. |
 | `java-version` | 21 | The build's Java version. Giving it with `build: false` fails the run. |
+| `maven-command` | `mvn` | The Maven command for the build and the scan, or a path from the repository root such as `./mvnw`. |
 | `suppression-files` | `allow-list.xml` | dependency-check suppression files, separated by commas or newlines. |
 | `npm-folders` | none | npm project folders to scan as well, with the npm audit analyzer, such as `website`. |
 | `google-workload-identity-provider`, `google-project-id` | none | Log in to Google Cloud with Workload Identity before the build, for Google Artifact Registry. Give both or neither; the caller needs `id-token: write`. |
