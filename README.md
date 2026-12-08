@@ -245,7 +245,7 @@ paths that change dependencies; `scheduled` is then false.
 | `maven-command` | `mvn` | The Maven executable for the build, the NVD update and the scan, or a path to one, absolute or from the repository root. |
 | `suppression-files` | `allow-list.xml` | dependency-check suppression files, separated by commas or newlines. |
 | `npm-folders` | none | npm project folders to scan as well, with the npm audit analyzer, such as `website`. |
-| `scan-args` | none | Further Maven arguments for the scan only, split on spaces and newlines, such as `-DreadTimeout=120000` when the npm audit times out. |
+| `scan-args` | none | Further Maven arguments for the scan only, not the build or the NVD update, split on spaces and newlines, such as `-DreadTimeout=120000` when the npm audit times out. They come last, so they override the workflow's own settings, `-DfailBuildOnCVSS` included. |
 | `google-workload-identity-provider`, `google-project-id` | none | Log in to Google Cloud with Workload Identity before the build, for Google Artifact Registry. Give both or neither; the caller needs `id-token: write`. |
 | `scheduled` | `false` | Posts the result to Slack, and gives the run a concurrency group of its own, so a manual or pull request run on the branch cannot cancel it. |
 
