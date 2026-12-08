@@ -242,13 +242,13 @@ paths that change dependencies; `scheduled` is then false.
 | `model-name` | required | The name the report, the summary and the Slack post give the model. |
 | `build` | `true` | Sets up Java and runs `mvn -B -ntp -U -DskipTests install` before the scan. `false` scans without building. |
 | `java-version` | 21 | The build's Java version. Giving it with `build: false` fails the run. |
-| `maven-command` | `mvn` | The Maven command for the build and the scan, or a path from the repository root such as `./mvnw`. |
+| `maven-command` | `mvn` | The Maven executable for the build, the NVD update and the scan, or a path to one, absolute or from the repository root. |
 | `suppression-files` | `allow-list.xml` | dependency-check suppression files, separated by commas or newlines. |
 | `npm-folders` | none | npm project folders to scan as well, with the npm audit analyzer, such as `website`. |
 | `google-workload-identity-provider`, `google-project-id` | none | Log in to Google Cloud with Workload Identity before the build, for Google Artifact Registry. Give both or neither; the caller needs `id-token: write`. |
 | `scheduled` | `false` | Posts the result to Slack, and gives the run a concurrency group of its own, so another run on the branch cannot cancel it. |
 
-Every input given is used, or the run fails at its first step, "Check the inputs". The secrets are
+Every input given is used, or the run fails at "Check the inputs", before the build or the scan. The secrets are
 passed by name because `secrets: inherit` only reaches a workflow in the same organization or
 enterprise. All four are required; the Slack webhook is used only when `scheduled` is true, and
 an empty one then fails the run. The workflow's outputs `status` and `details` are the summary's,

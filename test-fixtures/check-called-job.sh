@@ -9,7 +9,7 @@ job_name=$1
 shift
 jobs_url="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
 # The id on the first line, then one step=conclusion per line.
-job=$(gh api "$jobs_url" --jq ".jobs[] | select(.name == \"$job_name\") | (.id, (.steps[] | \"\\(.name)=\\(.conclusion)\"))")
+job=$(gh api "$jobs_url" | jq -r --arg name "$job_name" '.jobs[] | select(.name == $name) | (.id, (.steps[] | "\(.name)=\(.conclusion)"))')
 job_id=$(head -n 1 <<<"$job")
 steps=$(tail -n +2 <<<"$job")
 if [ -z "$job_id" ]; then

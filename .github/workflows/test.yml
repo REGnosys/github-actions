@@ -381,8 +381,7 @@ jobs:
             'step:Build modules to populate the local repository (no tests)=skipped' \
             'step:CVE scanning=success' \
             'log:-DnodeAuditAnalyzerEnabled=true' \
-            'log:-DscanDirectory=' \
-            'log:/test-fixtures'
+            'log:-DscanDirectory=/home/runner/work/github-actions/github-actions/test-fixtures'
           test-fixtures/check-called-job.sh 'model-cve-scan scheduled / cve-scan' \
             'step:CVE scanning=success' \
             'step:Notify Slack=success'
