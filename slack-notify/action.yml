@@ -1,6 +1,6 @@
 name: Slack notify
 description: >-
-  Posts a scan's result to a Slack incoming webhook: passed, or failed with what failed, naming the
+  Posts a result to a Slack incoming webhook: passed, or failed with what failed, naming the
   repository, branch and a link to the run. Fails when the webhook is empty, so a secret that is
   not shared with the repository shows up as a failed step rather than a silent skip.
 inputs:
@@ -14,7 +14,10 @@ inputs:
     description: What ran, shown in bold.
     default: CVE Scanning
   details:
-    description: Appended to a failure message, such as which scans failed.
+    description: Appended to a failure message, such as which scans failed. Not added to a success message; use success-details for that.
+    default: ''
+  success-details:
+    description: Appended to a success message, such as a link to a pull request the run opened.
     default: ''
 runs:
   using: composite
@@ -25,6 +28,7 @@ runs:
         STATUS: ${{ inputs.status }}
         TITLE: ${{ inputs.title }}
         DETAILS: ${{ inputs.details }}
+        SUCCESS_DETAILS: ${{ inputs.success-details }}
         REPOSITORY: ${{ github.repository }}
         REF: ${{ github.head_ref || github.ref_name }}
         EVENT: ${{ github.event_name }}
@@ -36,7 +40,7 @@ runs:
           exit 1
         fi
         if [ "$STATUS" = success ]; then
-          text=":white_check_mark: *$TITLE* passed for \`$REPOSITORY\` on \`$REF\`."
+          text=":white_check_mark: *$TITLE* passed for \`$REPOSITORY\` on \`$REF\`.${SUCCESS_DETAILS:+ $SUCCESS_DETAILS}"
         else
           text=":rotating_light: *$TITLE* failed for \`$REPOSITORY\` on \`$REF\` (triggered by \`$EVENT\`).${DETAILS:+ $DETAILS}"
         fi
