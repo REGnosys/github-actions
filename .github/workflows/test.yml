@@ -292,6 +292,26 @@ jobs:
           status: success
       - run: |
           jq -e '.text | startswith(":white_check_mark: *CVE Scanning* passed")' "$BODY"
+          jq -e '.text | contains("View run")' "$BODY"
+
+      - uses: ./slack-notify
+        with:
+          webhook: http://127.0.0.1:8765
+          status: success
+          title: Rollbar doctor
+          success-details: 'Fix PR: https://github.com/example/repo/pull/1'
+      - run: |
+          jq -e '.text | startswith(":white_check_mark: *Rollbar doctor* passed")' "$BODY"
+          jq -e '.text | contains("`. Fix PR: https://github.com/example/repo/pull/1\n<")' "$BODY"
+
+      # details is for a failure only: a caller that passes it with status success sees no change.
+      - uses: ./slack-notify
+        with:
+          webhook: http://127.0.0.1:8765
+          status: success
+          details: 'Base images: success.'
+      - run: |
+          jq -e '.text | contains("Base images") | not' "$BODY"
 
       - id: empty
         uses: ./slack-notify

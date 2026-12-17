@@ -7,7 +7,7 @@ a model repository's whole scan with them (see [Scanning a model repository](#sc
 | Action | What it does |
 | --- | --- |
 | [`base-image-scan`](base-image-scan/action.yml) | Scans the image each Dockerfile's final stage is built FROM with Trivy, and fails on a HIGH or CRITICAL CVE that has a fixed version and is not in the allow-list. Uploads one report per image. |
-| [`slack-notify`](slack-notify/action.yml) | Posts a scan's result to Slack: passed, or failed with what failed. Fails when the webhook is empty. |
+| [`slack-notify`](slack-notify/action.yml) | Posts a result to Slack: passed, or failed with what failed. `details` is added to a failure message and `success-details` to a success message. Fails when the webhook is empty. |
 | [`owasp/nvd-data`](owasp/nvd-data/action.yml) | Restores the NVD data OWASP dependency-check scans with, brings it up to date and saves it again. A failed update does not fail the step; its `update-outcome` output says so. |
 | [`owasp/restore-nvd-data`](owasp/restore-nvd-data/action.yml) | Restores the newest NVD data `owasp/nvd-data` saved, for a job that scans without updating it. Fails when no copy is saved. |
 | [`owasp/scan`](owasp/scan/action.yml) | Runs one OWASP dependency-check scan with the shared flags, failing at the CVSS threshold, and uploads the report even when the scan fails. |
