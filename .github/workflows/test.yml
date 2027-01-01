@@ -58,7 +58,7 @@ jobs:
     needs: owasp-scan
     runs-on: ubuntu-slim
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: owasp-scan-test
           path: reports
